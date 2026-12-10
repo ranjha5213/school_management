@@ -1,39 +1,44 @@
-node_modules/
-dist/
+# Secrets and environment
+.env
+.env.*
+!.env.example
+
+# Database (local only)
 *.db
-*.db-shm
 *.db-wal
-.env
-logs/
-uploads/
-backups/
-frontend/src/*.ts.net.*
+*.db-shm
+*.db.bak
+*.db.backup*
+*.sqlite
+*.sqlite3
+
+# Seed with real hash (never commit)
+seed.sql
+
+# Editor / temp files
 *.bak
+*.save
+*.swp
+*.swo
+*~
+.DS_Store
 
-# env files
-backend/.env
-.env
+# Logs
+logs/
+*.log
 
-# Python files (all)
-*.py
-*.py[cod]
-*.pyo
-*.pyc
+# Uploads (user content)
+uploads/
+!uploads/.gitkeep
 
-# Python caches / build
-__pycache__/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.venv/
-venv/
-ENV/
-env/
-*.egg-info/
-.eggs/
-build/
+# Node
+node_modules/
+npm-debug.log*
+
+# Build artifacts
 dist/
+build/
 
-# junk from stray npm/eslint commands
-frontend/eslint
-frontend/school-management-frontend@*.0.0
+# Test coverage
+coverage/
+.nyc_output/
