@@ -10,6 +10,8 @@ import AddStudentModal from '../components/AddStudentModal';
 import PrintHeader from '../components/PrintHeader';
 import PrintShare from '../components/PrintShare';
 import { studentsApi, classesApi } from '../api/endpoints';
+import { normalizePkPhone, validatePkPhoneField } from '../utils/pkPhone';
+import { normalizeEmail, validateEmail } from '../utils/emailValidator';
 
 const STATUS_OPTIONS = [
   { value: 'active',      label: 'Active',      is_active: 1 },
@@ -18,6 +20,12 @@ const STATUS_OPTIONS = [
   { value: 'transferred', label: 'Transferred', is_active: 0 },
   { value: 'withdrawn',   label: 'Withdrawn',   is_active: 0 },
 ];
+
+const EMPTY_EDIT_ERRORS = {
+  email: '',
+  phone: '',
+  guardian_phone: '',
+};
 
 export default function Students() {
   const nav = useNavigate();
@@ -30,6 +38,7 @@ export default function Students() {
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
+  const [editErrors, setEditErrors] = useState(EMPTY_EDIT_ERRORS);
   const [deletingId, setDeletingId] = useState(null);
 
   const fetchStudents = () => {
@@ -66,6 +75,32 @@ export default function Students() {
       .catch(() => {});
   }, []);
 
+  const closeEditModal = () => {
+    setEditingStudent(null);
+    setEditErrors(EMPTY_EDIT_ERRORS);
+  };
+
+  const openEditModal = (student) => {
+    setEditErrors(EMPTY_EDIT_ERRORS);
+    setEditingStudent({ ...student });
+  };
+
+  const handleEditFieldChange = (field, value) => {
+    setEditingStudent((prev) => ({ ...prev, [field]: value }));
+
+    if (field === 'email') {
+      setEditErrors((prev) => ({
+        ...prev,
+        email: validateEmail(value, { required: false }),
+      }));
+    } else if (field === 'phone' || field === 'guardian_phone') {
+      setEditErrors((prev) => ({
+        ...prev,
+        [field]: validatePkPhoneField(value, { required: false }),
+      }));
+    }
+  };
+
   const handleDelete = async () => {
     if (!deletingId) return;
     try {
@@ -81,22 +116,69 @@ export default function Students() {
   const handleUpdateSubmit = async (e) => {
     e.preventDefault();
     const s = editingStudent;
+    if (!s) return;
+
+    const trimmedName = (s.student_name || s.name || '').trim();
+    if (!trimmedName) {
+      toast.error('Name required');
+      return;
+    }
+
+    const emailErr = validateEmail(s.email, { required: false });
+    const phoneErr = validatePkPhoneField(s.phone, { required: false });
+    const guardianPhoneErr = validatePkPhoneField(s.guardian_phone, { required: false });
+
+    const nextErrors = {
+      email: emailErr,
+      phone: phoneErr,
+      guardian_phone: guardianPhoneErr,
+    };
+    setEditErrors(nextErrors);
+
+    if (emailErr) {
+      toast.error(emailErr);
+      return;
+    }
+    if (phoneErr || guardianPhoneErr) {
+      toast.error('Please fix invalid Pakistani phone number(s)');
+      return;
+    }
+
+    const hasEmailInput = Boolean(s.email && String(s.email).trim());
+    const hasPhoneInput = Boolean(s.phone && String(s.phone).trim());
+    const hasGuardianPhoneInput = Boolean(s.guardian_phone && String(s.guardian_phone).trim());
+
+    const normalizedPhone = hasPhoneInput ? normalizePkPhone(s.phone) : '';
+    const normalizedGuardianPhone = hasGuardianPhoneInput
+      ? normalizePkPhone(s.guardian_phone)
+      : '';
+
     try {
       const payload = {
-        name:  s.student_name || s.name || undefined,
-        email: s.email        || undefined,
-        phone: s.phone === '' ? null : (s.phone ?? undefined),
-        roll_number:      s.roll_number      ?? undefined,
-        gender:           s.gender           || undefined,
-        dob:              s.dob              || undefined,
-        guardian_name:    s.guardian_name    || undefined,
-        guardian_phone:   s.guardian_phone   || undefined,
+        name: trimmedName,
+        email: hasEmailInput ? normalizeEmail(s.email) : undefined,
+        phone:
+          s.phone === ''
+            ? null
+            : s.phone !== undefined
+              ? normalizedPhone
+              : undefined,
+        roll_number: s.roll_number ?? undefined,
+        gender: s.gender || undefined,
+        dob: s.dob || undefined,
+        guardian_name: s.guardian_name || undefined,
+        guardian_phone:
+          s.guardian_phone === ''
+            ? null
+            : s.guardian_phone !== undefined
+              ? normalizedGuardianPhone
+              : undefined,
         guardian_name_en: s.guardian_name_en || undefined,
-        name_en:          s.name_en          || undefined,
+        name_en: s.name_en || undefined,
       };
       await studentsApi.update(s.id, payload);
       toast.success('Student updated successfully');
-      setEditingStudent(null);
+      closeEditModal();
       fetchStudents();
     } catch (err) {
       toast.error(err.message || 'Failed to update student');
@@ -258,7 +340,7 @@ export default function Students() {
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
-                        onClick={() => setEditingStudent(r)}
+                        onClick={() => openEditModal(r)}
                         className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800 rounded"
                         title="Edit Student"
                       >
@@ -297,12 +379,13 @@ export default function Students() {
           <form
             onSubmit={handleUpdateSubmit}
             className="bg-white dark:bg-slate-900 rounded-lg p-6 w-full max-w-2xl space-y-4 shadow-xl my-8"
+            noValidate
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Edit Student</h3>
               <button
                 type="button"
-                onClick={() => setEditingStudent(null)}
+                onClick={closeEditModal}
                 className="text-slate-400 hover:text-slate-600 text-xl leading-none"
               >
                 ×
@@ -315,9 +398,7 @@ export default function Students() {
                 <input
                   type="text"
                   value={editingStudent.student_name || ''}
-                  onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, student_name: e.target.value })
-                  }
+                  onChange={(e) => handleEditFieldChange('student_name', e.target.value)}
                   className="input w-full"
                   required
                 />
@@ -327,9 +408,7 @@ export default function Students() {
                 <input
                   type="text"
                   value={editingStudent.name_en || ''}
-                  onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, name_en: e.target.value })
-                  }
+                  onChange={(e) => handleEditFieldChange('name_en', e.target.value)}
                   className="input w-full"
                   dir="rtl"
                   placeholder="اختیاری"
@@ -343,23 +422,32 @@ export default function Students() {
                 <input
                   type="email"
                   value={editingStudent.email || ''}
-                  onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, email: e.target.value })
-                  }
-                  className="input w-full"
+                  onChange={(e) => handleEditFieldChange('email', e.target.value)}
+                  className={`input w-full ${
+                    editErrors.email ? 'border-red-500 focus:ring-red-500' : ''
+                  }`}
+                  aria-invalid={Boolean(editErrors.email)}
                 />
+                {editErrors.email && (
+                  <p className="mt-1 text-xs text-red-600">{editErrors.email}</p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Phone</label>
                 <input
                   type="tel"
                   value={editingStudent.phone || ''}
-                  onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, phone: e.target.value })
-                  }
-                  className="input w-full"
+                  onChange={(e) => handleEditFieldChange('phone', e.target.value)}
+                  className={`input w-full ${
+                    editErrors.phone ? 'border-red-500 focus:ring-red-500' : ''
+                  }`}
                   placeholder="03XX-XXXXXXX"
+                  inputMode="tel"
+                  aria-invalid={Boolean(editErrors.phone)}
                 />
+                {editErrors.phone && (
+                  <p className="mt-1 text-xs text-red-600">{editErrors.phone}</p>
+                )}
               </div>
             </div>
 
@@ -378,9 +466,7 @@ export default function Students() {
                 <input
                   type="text"
                   value={editingStudent.roll_number || ''}
-                  onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, roll_number: e.target.value })
-                  }
+                  onChange={(e) => handleEditFieldChange('roll_number', e.target.value)}
                   className="input w-full"
                 />
               </div>
@@ -389,7 +475,7 @@ export default function Students() {
                 <select
                   value={editingStudent.gender || ''}
                   onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, gender: e.target.value || null })
+                    handleEditFieldChange('gender', e.target.value || null)
                   }
                   className="input w-full"
                 >
@@ -408,7 +494,7 @@ export default function Students() {
                   type="date"
                   value={(editingStudent.dob || '').slice(0, 10)}
                   onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, dob: e.target.value || null })
+                    handleEditFieldChange('dob', e.target.value || null)
                   }
                   className="input w-full"
                 />
@@ -430,7 +516,7 @@ export default function Students() {
                   type="text"
                   value={editingStudent.guardian_name_en || ''}
                   onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, guardian_name_en: e.target.value })
+                    handleEditFieldChange('guardian_name_en', e.target.value)
                   }
                   className="input w-full"
                 />
@@ -443,7 +529,7 @@ export default function Students() {
                   type="text"
                   value={editingStudent.guardian_name || ''}
                   onChange={(e) =>
-                    setEditingStudent({ ...editingStudent, guardian_name: e.target.value })
+                    handleEditFieldChange('guardian_name', e.target.value)
                   }
                   className="input w-full"
                   dir="rtl"
@@ -455,18 +541,23 @@ export default function Students() {
               <input
                 type="tel"
                 value={editingStudent.guardian_phone || ''}
-                onChange={(e) =>
-                  setEditingStudent({ ...editingStudent, guardian_phone: e.target.value })
-                }
-                className="input w-full"
+                onChange={(e) => handleEditFieldChange('guardian_phone', e.target.value)}
+                className={`input w-full ${
+                  editErrors.guardian_phone ? 'border-red-500 focus:ring-red-500' : ''
+                }`}
                 placeholder="03XX-XXXXXXX"
+                inputMode="tel"
+                aria-invalid={Boolean(editErrors.guardian_phone)}
               />
+              {editErrors.guardian_phone && (
+                <p className="mt-1 text-xs text-red-600">{editErrors.guardian_phone}</p>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => setEditingStudent(null)}
+                onClick={closeEditModal}
                 className="btn btn-secondary"
               >
                 Cancel

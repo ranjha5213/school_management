@@ -6,6 +6,8 @@ import Button from './Button';
 import Input from './Input';
 import PasswordInput from './PasswordInput';
 import { classesApi } from '../api/endpoints';
+import { normalizePkPhone, validatePkPhoneField } from '../utils/pkPhone';
+import { normalizeEmail, validateEmail } from '../utils/emailValidator';
 
 export default function AddStudentModal({ sectionId, sectionName, onClose, onSaved }) {
   const [form, setForm] = useState({
@@ -19,29 +21,59 @@ export default function AddStudentModal({ sectionId, sectionName, onClose, onSav
     guardian_phone: '',
     admission_number: '',
   });
+  const [errors, setErrors] = useState({
+    email: '',
+    guardian_phone: '',
+  });
   const [saving, setSaving] = useState(false);
 
-  const onChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm((prev) => ({ ...prev, [name]: value }));
+
+    if (name === 'email') {
+      setErrors((prev) => ({ ...prev, email: validateEmail(value) }));
+    } else if (name === 'guardian_phone') {
+      setErrors((prev) => ({
+        ...prev,
+        guardian_phone: validatePkPhoneField(value, { required: false }),
+      }));
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!form.name.trim()) return toast.error('Name required');
-    if (!/^\S+@\S+\.\S+$/.test(form.email)) return toast.error('Valid email required');
-    if (form.password && form.password.length < 6)
+
+    const trimmedName = form.name.trim();
+    if (!trimmedName) return toast.error('Name required');
+
+    const emailError = validateEmail(form.email);
+    const phoneError = validatePkPhoneField(form.guardian_phone, { required: false });
+    setErrors({ email: emailError, guardian_phone: phoneError });
+
+    if (emailError) return toast.error(emailError);
+    if (phoneError) return toast.error('Please fix invalid Pakistani guardian phone number');
+
+    if (form.password && form.password.length < 6) {
       return toast.error('Password must be at least 6 characters (or leave blank)');
+    }
+
+    const normalizedGuardianPhone = form.guardian_phone.trim()
+      ? normalizePkPhone(form.guardian_phone)
+      : null;
 
     setSaving(true);
     try {
       const payload = {
-        name: form.name.trim(),
-        email: form.email.trim(),
+        name: trimmedName,
+        email: normalizeEmail(form.email),
         password: form.password || undefined,
-        roll_number: form.roll_number || null,
+        roll_number: form.roll_number.trim() || null,
         gender: form.gender || null,
         dob: form.dob || null,
-        guardian_name: form.guardian_name || null,
-        guardian_phone: form.guardian_phone || null,
-        admission_number: form.admission_number || null,
+        guardian_name: form.guardian_name.trim() || null,
+        guardian_phone: normalizedGuardianPhone,
+        admission_number: form.admission_number.trim() || null,
       };
       const res = await classesApi.addStudentToSection(sectionId, payload);
       toast.success(`Added ${res?.name || 'student'} (${res?.admission_number || ''})`);
@@ -66,10 +98,22 @@ export default function AddStudentModal({ sectionId, sectionName, onClose, onSav
         </>
       }
     >
-      <form onSubmit={submit} className="space-y-3">
+      <form onSubmit={submit} className="space-y-3" noValidate>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input label="Full name *" name="name" value={form.name} onChange={onChange} />
-          <Input label="Email *" name="email" type="email" value={form.email} onChange={onChange} />
+          <div>
+            <Input
+              label="Email *"
+              name="email"
+              type="email"
+              value={form.email}
+              onChange={onChange}
+              error={errors.email}
+            />
+            {errors.email && (
+              <p className="mt-1 text-xs text-red-600">{errors.email}</p>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -105,7 +149,19 @@ export default function AddStudentModal({ sectionId, sectionName, onClose, onSav
           <Input label="Guardian name" name="guardian_name" value={form.guardian_name} onChange={onChange} />
         </div>
 
-        <Input label="Guardian phone" name="guardian_phone" value={form.guardian_phone} onChange={onChange} />
+        <div>
+          <Input
+            label="Guardian phone"
+            name="guardian_phone"
+            value={form.guardian_phone}
+            onChange={onChange}
+            placeholder="03XX-XXXXXXX"
+            error={errors.guardian_phone}
+          />
+          {errors.guardian_phone && (
+            <p className="mt-1 text-xs text-red-600">{errors.guardian_phone}</p>
+          )}
+        </div>
 
         <div className="text-xs text-slate-500 flex items-center gap-1.5 pt-1">
           <UserPlus className="w-3.5 h-3.5" />

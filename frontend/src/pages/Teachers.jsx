@@ -7,6 +7,8 @@ import Empty from '../components/Empty';
 import ConfirmDelete from '../components/ConfirmDelete';
 import AddTeacherModal from '../components/AddTeacherModal';
 import { teachersApi } from '../api/endpoints';
+import { normalizeEmail, validateEmail } from '../utils/emailValidator';
+import { normalizePkPhone, validatePkPhoneField } from '../utils/pkPhone';
 
 const DEFAULT_PERMISSIONS = {
   view_student: true,
@@ -20,6 +22,12 @@ const DEFAULT_PERMISSIONS = {
   view_attendance: true,
   edit_attendance: false,
   view_documents: false,
+};
+
+const EMPTY_FORM_ERRORS = {
+  name: '',
+  email: '',
+  phone: '',
 };
 
 export default function Teachers() {
@@ -41,6 +49,7 @@ export default function Teachers() {
     qualification: '',
     department_id: '',
   });
+  const [formErrors, setFormErrors] = useState(EMPTY_FORM_ERRORS);
 
   // Permissions state
   const [permissions, setPermissions] = useState({ ...DEFAULT_PERMISSIONS });
@@ -69,6 +78,7 @@ export default function Teachers() {
         qualification: editingTeacher.qualification || '',
         department_id: editingTeacher.department_id || '',
       });
+      setFormErrors(EMPTY_FORM_ERRORS);
 
       try {
         const parsed = editingTeacher.permissions
@@ -102,9 +112,31 @@ export default function Teachers() {
         qualification: '',
         department_id: '',
       });
+      setFormErrors(EMPTY_FORM_ERRORS);
       setPermissions({ ...DEFAULT_PERMISSIONS });
     }
   }, [editingTeacher]);
+
+  const handleFieldChange = (field, value) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+
+    if (field === 'name') {
+      setFormErrors((prev) => ({
+        ...prev,
+        name: value.trim() ? '' : 'Name is required',
+      }));
+    } else if (field === 'email') {
+      setFormErrors((prev) => ({
+        ...prev,
+        email: validateEmail(value, { required: false }),
+      }));
+    } else if (field === 'phone') {
+      setFormErrors((prev) => ({
+        ...prev,
+        phone: validatePkPhoneField(value, { required: false }),
+      }));
+    }
+  };
 
   const handlePermissionChange = (key) => {
     setPermissions((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -112,9 +144,38 @@ export default function Teachers() {
 
   const handleUpdateSubmit = async (e) => {
     e.preventDefault();
+
+    const trimmedName = formData.name.trim();
+    const nameErr = trimmedName ? '' : 'Name is required';
+    const emailErr = validateEmail(formData.email, { required: false });
+    const phoneErr = validatePkPhoneField(formData.phone, { required: false });
+
+    const nextErrors = { name: nameErr, email: emailErr, phone: phoneErr };
+    setFormErrors(nextErrors);
+
+    if (nameErr) {
+      toast.error(nameErr);
+      return;
+    }
+    if (emailErr) {
+      toast.error(emailErr);
+      return;
+    }
+    if (phoneErr) {
+      toast.error('Please fix invalid Pakistani phone number');
+      return;
+    }
+
+    const trimmedEmail = formData.email.trim();
+    const trimmedPhone = formData.phone.trim();
+
     try {
       const payload = {
         ...formData,
+        name: trimmedName,
+        email: trimmedEmail ? normalizeEmail(trimmedEmail) : null,
+        phone: trimmedPhone ? normalizePkPhone(trimmedPhone) : null,
+        employee_code: formData.employee_code.trim() || null,
         permissions,
       };
       await teachersApi.update(editingTeacher.id, payload);
@@ -263,6 +324,7 @@ export default function Teachers() {
           <form
             onSubmit={handleUpdateSubmit}
             className="bg-white dark:bg-slate-900 rounded-lg p-6 w-full max-w-4xl space-y-4 shadow-xl my-8"
+            noValidate
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Edit Teacher & Privileges</h3>
@@ -281,19 +343,31 @@ export default function Teachers() {
                 <input
                   type="text"
                   value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="input w-full"
+                  onChange={(e) => handleFieldChange('name', e.target.value)}
+                  className={`input w-full ${
+                    formErrors.name ? 'border-red-500 focus:ring-red-500' : ''
+                  }`}
+                  aria-invalid={Boolean(formErrors.name)}
                   required
                 />
+                {formErrors.name && (
+                  <p className="mt-1 text-xs text-red-600">{formErrors.name}</p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Email</label>
                 <input
                   type="email"
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className="input w-full"
+                  onChange={(e) => handleFieldChange('email', e.target.value)}
+                  className={`input w-full ${
+                    formErrors.email ? 'border-red-500 focus:ring-red-500' : ''
+                  }`}
+                  aria-invalid={Boolean(formErrors.email)}
                 />
+                {formErrors.email && (
+                  <p className="mt-1 text-xs text-red-600">{formErrors.email}</p>
+                )}
               </div>
             </div>
 
@@ -303,16 +377,24 @@ export default function Teachers() {
                 <input
                   type="tel"
                   value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className="input w-full"
+                  onChange={(e) => handleFieldChange('phone', e.target.value)}
+                  className={`input w-full ${
+                    formErrors.phone ? 'border-red-500 focus:ring-red-500' : ''
+                  }`}
+                  placeholder="03XX-XXXXXXX"
+                  inputMode="tel"
+                  aria-invalid={Boolean(formErrors.phone)}
                 />
+                {formErrors.phone && (
+                  <p className="mt-1 text-xs text-red-600">{formErrors.phone}</p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Employee Code</label>
                 <input
                   type="text"
                   value={formData.employee_code}
-                  onChange={(e) => setFormData({ ...formData, employee_code: e.target.value })}
+                  onChange={(e) => handleFieldChange('employee_code', e.target.value)}
                   className="input w-full"
                 />
               </div>
@@ -487,4 +569,3 @@ export default function Teachers() {
     </div>
   );
 }
-
