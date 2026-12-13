@@ -1,19 +1,58 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const LOG_DIR = path.join(__dirname, '..', 'logs');
-if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
+const fallbackBase =
+  process.env.SCHOOL_DATA_DIR ||
+  process.env.APP_DATA_DIR ||
+  path.join(os.tmpdir(), 'school-management');
 
-const write = (file, level, msg) => {
-  const line = `[${new Date().toISOString()}] [${level}] ${msg}\n`;
-  fs.appendFileSync(path.join(LOG_DIR, file), line);
-  if (process.env.NODE_ENV !== 'production') process.stdout.write(line);
+const desiredLogDir = process.env.LOG_DIR || path.join(fallbackBase, 'logs');
+
+function resolveLogDir(targetDir) {
+  try {
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.accessSync(targetDir, fs.constants.W_OK);
+    return targetDir;
+  } catch {
+    const tmpDir = path.join(os.tmpdir(), 'school-management', 'logs');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    return tmpDir;
+  }
+}
+
+const LOG_DIR = resolveLogDir(desiredLogDir);
+
+function writeLog(filename, level, message, meta) {
+  const line = [
+    new Date().toISOString(),
+    `[${level}]`,
+    message,
+    meta !== undefined ? (typeof meta === 'string' ? meta : JSON.stringify(meta)) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (level === 'ERROR') {
+    console.error(line);
+  } else {
+    console.log(line);
+  }
+
+  try {
+    fs.appendFileSync(path.join(LOG_DIR, filename), line + os.EOL, 'utf8');
+  } catch {
+    // Avoid crashing if log file write is blocked
+  }
+}
+
+const logger = {
+  logDir: LOG_DIR,
+  info: (msg, meta) => writeLog('app.log', 'INFO', msg, meta),
+  warn: (msg, meta) => writeLog('app.log', 'WARN', msg, meta),
+  error: (msg, meta) => writeLog('error.log', 'ERROR', msg, meta),
+  audit: (msg, meta) => writeLog('audit.log', 'AUDIT', msg, meta),
+  access: (msg) => writeLog('access.log', 'ACCESS', msg),
 };
 
-module.exports = {
-  info: (m) => write('combined.log', 'INFO', m),
-  warn: (m) => write('combined.log', 'WARN', m),
-  error: (m) => write('error.log', 'ERROR', m),
-  access: (m) => write('access.log', 'ACCESS', m),
-  audit: (m) => write('audit.log', 'AUDIT', m),
-};
+module.exports = logger;

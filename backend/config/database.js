@@ -1,12 +1,24 @@
 // config/database.js
 const sqlite3 = require('sqlite3').verbose();
 const path    = require('path');
+const os      = require('os');
 const fs      = require('fs');
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'school_management.db');
-const BACKUP_DIR = process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups');
+const BASE_DATA_DIR =
+    process.env.SCHOOL_DATA_DIR ||
+    process.env.APP_DATA_DIR ||
+    path.join(os.tmpdir(), 'school-management-data');
 
-if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+const DB_PATH =
+    process.env.DB_PATH ||
+    path.join(BASE_DATA_DIR, 'school_management.db');
+
+const BACKUP_DIR =
+    process.env.BACKUP_DIR ||
+    path.join(BASE_DATA_DIR, 'backups');
+
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
 const db = new sqlite3.Database(DB_PATH, (err) => {
     if (err) {

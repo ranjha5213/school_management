@@ -18,8 +18,13 @@ const toMs = (s) => {
 
 const toIso = (s) => (s && !s.includes('T')) ? s.replace(' ', 'T') + 'Z' : s;
 
-
-const PROCTOR_DIR = path.join(__dirname, '..', 'uploads', 'proctoring');
+const UPLOAD_ROOT =
+  process.env.UPLOAD_DIR ||
+  path.join(
+    process.env.SCHOOL_DATA_DIR || path.join(__dirname, '..'),
+    'uploads'
+  );
+const PROCTOR_DIR = path.join(UPLOAD_ROOT, 'proctoring');
 if (!fs.existsSync(PROCTOR_DIR)) fs.mkdirSync(PROCTOR_DIR, { recursive: true });
 
 const PROCTOR_KINDS = new Set([

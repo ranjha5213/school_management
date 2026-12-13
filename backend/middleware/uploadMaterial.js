@@ -2,7 +2,12 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 
-const UPLOAD_ROOT = path.join(__dirname, '..', 'uploads');
+const UPLOAD_ROOT =
+  process.env.UPLOAD_DIR ||
+  path.join(
+    process.env.SCHOOL_DATA_DIR || path.join(__dirname, '..'),
+    'uploads'
+  );
 const MATERIALS_DIR = path.join(UPLOAD_ROOT, 'materials');
 if (!fs.existsSync(MATERIALS_DIR)) fs.mkdirSync(MATERIALS_DIR, { recursive: true });
 

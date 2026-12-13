@@ -6,7 +6,13 @@ const c = require('../controllers/mcqController');
 const att = require('../controllers/mcqAttemptController');
 const { authenticate, authorize } = require('../middleware/auth');
 
-const MCQ_DIR = path.join(__dirname, '..', 'uploads', 'mcq');
+const UPLOAD_ROOT =
+  process.env.UPLOAD_DIR ||
+  path.join(
+    process.env.SCHOOL_DATA_DIR || path.join(__dirname, '..'),
+    'uploads'
+  );
+const MCQ_DIR = path.join(UPLOAD_ROOT, 'mcq');
 if (!fs.existsSync(MCQ_DIR)) fs.mkdirSync(MCQ_DIR, { recursive: true });
 
 const upload = multer({
@@ -93,4 +99,3 @@ router.get('/:id/results',
   c.getExamResults);
 
 module.exports = router;
-

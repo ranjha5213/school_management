@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
@@ -10,11 +11,51 @@ const path = require('path');
 const routes = require('./routes');
 const errorHandler = require('./middleware/errorHandler');
 const notFound = require('./middleware/notFound');
+const { createRequireLicense } = require('./middleware/requireLicense');
 const logger = require('./utils/logger');
 const socket = require('./realtime/socket');
 const { startMcqScheduler } = require('./realtime/mcqScheduler');
 const { close: closeDb } = require('./config/database');
 const { runMigrations, resolveDbPath, resolveBackupDir } = require('./migrate');
+
+function resolveSavedLicense() {
+  const candidates = [
+    path.resolve(__dirname, '../electron/license.js'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'license.js') : null,
+    process.resourcesPath ? path.join(process.resourcesPath, 'app.asar', 'license.js') : null,
+    process.resourcesPath
+      ? path.join(process.resourcesPath, 'app.asar.unpacked', 'license.js')
+      : null,
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      const mod = require(candidate);
+      if (mod && typeof mod.loadSavedLicense === 'function') {
+        return mod.loadSavedLicense;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return null;
+}
+
+function ensureWritableDir(dirPath, label) {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+    return dirPath;
+  } catch (err) {
+    const fallback = path.join(os.tmpdir(), 'school-management', label);
+    fs.mkdirSync(fallback, { recursive: true });
+    logger.warn(`Writable dir fallback for ${label}: ${dirPath} -> ${fallback} (${err.code || err.message})`);
+    return fallback;
+  }
+}
+
+const savedLicenseLoader = resolveSavedLicense();
 
 const app = express();
 const NODE_ENV = process.env.NODE_ENV || 'development';
@@ -23,13 +64,29 @@ const PORT = Number(process.env.PORT) || 5000;
 // override via HOST=0.0.0.0 in .env when LAN access is desired.
 const HOST = process.env.HOST || '127.0.0.1';
 
-const DB_PATH = resolveDbPath(process.env.DB_PATH);
-const BACKUP_DIR = resolveBackupDir(process.env.BACKUP_DIR);
-const UPLOADS_DIR = path.resolve(
-  process.env.UPLOADS_DIR ||
-    (process.env.SCHOOL_DATA_DIR
-      ? path.join(process.env.SCHOOL_DATA_DIR, 'uploads')
-      : path.join(__dirname, 'uploads'))
+const defaultWritableRoot =
+  process.env.SCHOOL_DATA_DIR ||
+  process.env.APP_DATA_DIR ||
+  path.join(os.tmpdir(), 'school-management-data');
+
+const DB_PATH = resolveDbPath(
+  process.env.DB_PATH || path.join(defaultWritableRoot, 'school_management.db')
+);
+const BACKUP_DIR = ensureWritableDir(
+  resolveBackupDir(process.env.BACKUP_DIR || path.join(defaultWritableRoot, 'backups')),
+  'backups'
+);
+const SCHOOL_DATA_DIR = ensureWritableDir(
+  process.env.SCHOOL_DATA_DIR || path.dirname(DB_PATH),
+  'data'
+);
+const UPLOADS_DIR = ensureWritableDir(
+  path.resolve(
+    process.env.UPLOAD_DIR ||
+      process.env.UPLOADS_DIR ||
+      path.join(SCHOOL_DATA_DIR, 'uploads')
+  ),
+  'uploads'
 );
 const FRONTEND_DIST_DIR = path.resolve(
   process.env.FRONTEND_DIST_DIR || path.resolve(__dirname, '../frontend/dist')
@@ -38,21 +95,16 @@ const FRONTEND_DIST_DIR = path.resolve(
 // Normalize resolved paths for downstream routes, upload handlers, and schedulers
 process.env.DB_PATH = DB_PATH;
 process.env.BACKUP_DIR = BACKUP_DIR;
+process.env.SCHOOL_DATA_DIR = SCHOOL_DATA_DIR;
+process.env.UPLOAD_DIR = UPLOADS_DIR;
 process.env.UPLOADS_DIR = UPLOADS_DIR;
 process.env.FRONTEND_DIST_DIR = FRONTEND_DIST_DIR;
 
-fs.mkdirSync(BACKUP_DIR, { recursive: true });
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-fs.mkdirSync(path.join(UPLOADS_DIR, 'mcq'), { recursive: true });
+ensureWritableDir(path.join(UPLOADS_DIR, 'mcq'), 'uploads-mcq');
 
 // Disable ETag so Express does not return 304 Not Modified responses
 app.set('etag', false);
 
-/**
- * Parse CORS_ORIGIN into something the `cors` middleware accepts.
- *   CORS_ORIGIN=*                              -> allow any (no credentials)
- *   CORS_ORIGIN=http://a:5173,http://b:5173    -> allow-list (credentials ok)
- */
 const buildCorsConfig = () => {
   const raw = (process.env.CORS_ORIGIN || '*').trim();
 
@@ -81,7 +133,6 @@ const corsConfig = buildCorsConfig();
 // Security & Middleware
 app.use(
   helmet({
-    // Allows /uploads and /static assets to load when frontend is on a separate LAN port/origin
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
@@ -105,6 +156,17 @@ const healthHandler = (_req, res) =>
   });
 app.get('/health', healthHandler);
 app.get('/api/health', healthHandler);
+
+// Enforce license check on /api (bypass only when explicitly disabled for unit tests)
+const enforceLicense = process.env.SKIP_LICENSE_CHECK !== '1';
+if (enforceLicense) {
+  const requireLicense = createRequireLicense({
+    loadSavedLicense: savedLicenseLoader,
+    getDataDir: () => SCHOOL_DATA_DIR,
+    allowPaths: ['/health', '/license/status', '/license/activate'],
+  });
+  app.use('/api', requireLicense);
+}
 
 app.use('/api', noCacheMiddleware, routes);
 
@@ -186,7 +248,7 @@ async function startServer() {
     });
   } catch (err) {
     logger.error('Startup migration failed:', err);
-    throw err;
+    throw new Error('Startup migration failed', { cause: err });
   }
 
   await new Promise((resolve, reject) => {
@@ -213,11 +275,27 @@ async function startServer() {
   return server;
 }
 
+let startPromise = null;
+
+function ensureServerStarted() {
+  if (!startPromise) {
+    startPromise = startServer().catch((err) => {
+      startPromise = null;
+      logger.error('Failed to start server:', err);
+      throw err;
+    });
+  }
+  return startPromise;
+}
+
 if (require.main === module) {
-  startServer().catch(() => {
+  ensureServerStarted().catch(() => {
     process.exit(1);
+  });
+} else {
+  ensureServerStarted().catch(() => {
+    // Electron's waitForPort() and school-boot.log record startup failures
   });
 }
 
-module.exports = { app, server, startServer };
-
+module.exports = { app, server, startServer, ensureServerStarted };

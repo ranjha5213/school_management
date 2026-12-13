@@ -1,44 +1,66 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 
-// Set via environment variable in production/CI; fallback only for local dev testing
-const SECRET =
-  process.env.SCHOOL_LICENSE_SECRET || "CHANGE_THIS_TO_A_STRONG_PRIVATE_SECRET";
+// Replace with your Ed25519 SPKI PUBLIC KEY PEM from `keygen.js 
+const PUBLIC_KEY_PEM =
+  process.env.SCHOOL_LICENSE_PUBLIC_KEY ||
+  `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAtTP9YLoTwcQKftrv1WqGqjW1bNxpgf8b0OOaraETLsA=
+-----END PUBLIC KEY-----`;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_CLOCK_ROLLBACK_MS = 24 * 60 * 60 * 1000; // 24h tolerance
 
-function signPayload(payloadB64) {
-  return crypto
-    .createHmac("sha256", SECRET)
-    .update(payloadB64)
-    .digest("base64url")
-    .slice(0, 16)
-    .toUpperCase();
+function getMachineFingerprint() {
+  const raw = [
+    os.platform(),
+    os.arch(),
+    (os.cpus()[0] && os.cpus()[0].model) || "",
+  ].join("|");
+  return crypto.createHash("sha256").update(raw).digest("hex").slice(0, 24);
 }
 
-/**
- * Key format: SM1-<PAYLOAD_BASE64URL>.<SIG16>
- * Payload JSON: { org: "GHS Dhori", exp: "2027-12-31" | null }
- */
-function verifyLicenseKey(rawKey) {
-  if (!rawKey || typeof rawKey !== "string") {
+function writeAtomicJson(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+function verifyLicenseKey(rawKey, { expectedMachine = getMachineFingerprint() } = {}) {
+  if (typeof rawKey !== "string") {
     return { valid: false, reason: "License key is empty." };
   }
 
   const trimmed = rawKey.trim();
-  if (!trimmed.startsWith("SM1-") || !trimmed.includes(".")) {
-    return { valid: false, reason: "Invalid license key format." };
+  if (!trimmed.startsWith("SM2-")) {
+    return { valid: false, reason: "Unsupported or invalid license key format." };
   }
 
-  const withoutPrefix = trimmed.slice(4);
-  const dotIdx = withoutPrefix.lastIndexOf(".");
-  const payloadB64 = withoutPrefix.slice(0, dotIdx);
-  const sig = withoutPrefix.slice(dotIdx + 1).toUpperCase();
+  const body = trimmed.slice(4);
+  const dotIdx = body.lastIndexOf(".");
+  if (dotIdx <= 0) {
+    return { valid: false, reason: "Malformed license key." };
+  }
 
-  const expectedSig = signPayload(payloadB64);
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
+  const payloadB64 = body.slice(0, dotIdx);
+  const sigB64 = body.slice(dotIdx + 1);
 
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+  let sigBuf;
+  try {
+    sigBuf = Buffer.from(sigB64, "base64url");
+  } catch {
+    return { valid: false, reason: "Invalid license signature encoding." };
+  }
+
+  const okSig = crypto.verify(
+    null,
+    Buffer.from(payloadB64, "utf8"),
+    PUBLIC_KEY_PEM,
+    sigBuf
+  );
+  if (!okSig) {
     return { valid: false, reason: "Invalid license signature." };
   }
 
@@ -49,7 +71,18 @@ function verifyLicenseKey(rawKey) {
     return { valid: false, reason: "Corrupted license payload." };
   }
 
-  if (data.exp) {
+  if (!data || typeof data !== "object" || data.v !== 1) {
+    return { valid: false, reason: "Unsupported license payload version." };
+  }
+
+  if (data.machine && data.machine !== expectedMachine) {
+    return { valid: false, reason: "License is bound to another machine." };
+  }
+
+  if (data.exp !== null && data.exp !== undefined) {
+    if (typeof data.exp !== "string" || !DATE_RE.test(data.exp)) {
+      return { valid: false, reason: "Invalid expiration date." };
+    }
     const today = new Date().toISOString().slice(0, 10);
     if (today > data.exp) {
       return { valid: false, reason: `License expired on ${data.exp}.` };
@@ -58,8 +91,10 @@ function verifyLicenseKey(rawKey) {
 
   return {
     valid: true,
-    org: data.org || "Licensed Institution",
+    org: typeof data.org === "string" && data.org.trim() ? data.org.trim() : "Licensed Institution",
     expires: data.exp || "Lifetime",
+    machineBound: Boolean(data.machine),
+    jti: data.jti || null,
   };
 }
 
@@ -73,8 +108,19 @@ function loadSavedLicense(userDataDir) {
 
   try {
     const stored = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (!stored || typeof stored !== "object") return null;
+
+    const nowMs = Date.now();
+    if (typeof stored.lastSeenMs === "number" && nowMs + MAX_CLOCK_ROLLBACK_MS < stored.lastSeenMs) {
+      return { valid: false, reason: "System clock rollback detected." };
+    }
+
     const check = verifyLicenseKey(stored.key);
     if (!check.valid) return null;
+
+    stored.lastSeenMs = Math.max(stored.lastSeenMs || 0, nowMs);
+    writeAtomicJson(filePath, stored);
+
     return { key: stored.key, ...check };
   } catch {
     return null;
@@ -85,18 +131,20 @@ function saveLicenseKey(userDataDir, key) {
   const check = verifyLicenseKey(key);
   if (!check.valid) return check;
 
-  fs.mkdirSync(userDataDir, { recursive: true });
-  fs.writeFileSync(
-    getLicenseFilePath(userDataDir),
-    JSON.stringify({ key: key.trim(), activatedAt: new Date().toISOString() }, null, 2),
-    "utf8"
-  );
+  const trimmedKey = key.trim();
+  const nowMs = Date.now();
+  writeAtomicJson(getLicenseFilePath(userDataDir), {
+    key: trimmedKey,
+    activatedAt: new Date(nowMs).toISOString(),
+    lastSeenMs: nowMs,
+    machineId: getMachineFingerprint(),
+  });
   return check;
 }
 
 module.exports = {
+  getMachineFingerprint,
   verifyLicenseKey,
   loadSavedLicense,
   saveLicenseKey,
 };
-

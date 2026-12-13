@@ -106,6 +106,38 @@ export const homeworkApi = {
   remove: (id) => unwrap(client.delete(`/homework/${id}`)),
   submit: (id, p) => unwrap(client.post(`/homework/${id}/submit`, p)),
   grade: (id, p) => unwrap(client.post(`/homework/${id}/grade`, p)),
+
+  // Lookups & attachments scoped to Homework
+  classes: () => unwrap(client.get('/classes')),
+  sections: (classId) => unwrap(client.get(`/classes/${classId}/sections`)),
+  async allSections() {
+    const classList = await homeworkApi.classes();
+    if (!Array.isArray(classList) || classList.length === 0) return [];
+
+    const results = await Promise.allSettled(
+      classList.map(async (cls) => {
+        const secs = await homeworkApi.sections(cls.id);
+        return (Array.isArray(secs) ? secs : []).map((s) => ({
+          ...s,
+          class_id: s.class_id ?? cls.id,
+          class_name: s.class_name ?? cls.name,
+        }));
+      })
+    );
+
+    return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  },
+  subjectsForSection: (sectionId) =>
+    unwrap(client.get(`/timetable/subjects/${sectionId}`)),
+  subjects: (params) =>
+    client.get('/subjects', { params }).then((r) => r.data?.data ?? r.data).catch(() => []),
+  uploadAttachment: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return client
+      .post('/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then((r) => r.data?.data ?? r.data);
+  },
 };
 
 export const feesApi = {

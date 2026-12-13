@@ -1,8 +1,17 @@
 const sqlite3 = require('sqlite3').verbose();
+const fs = require('fs');
 const path = require('path');
 
-// Connect directly to your SQLite database file to ensure `db.all`, `db.run`, and `db.get` are always available
-const dbPath = path.join(__dirname, '../school_management.db'); // Adjust filename if your sqlite file has a different name (e.g. school.db)
+// Connect to the writable SQLite database path injected by Electron/env
+const dbPath =
+  process.env.DB_PATH ||
+  path.join(
+    process.env.SCHOOL_DATA_DIR || process.env.APP_DATA_DIR || path.join(__dirname, '..'),
+    'school_management.db'
+  );
+
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
 const db = new sqlite3.Database(dbPath, (err) => {
   if (err) {
     console.error('Error opening database for documents:', err.message);
@@ -53,4 +62,3 @@ const Document = {
 };
 
 module.exports = Document;
-

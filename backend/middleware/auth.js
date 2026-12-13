@@ -1,28 +1,41 @@
-const jwt = require('jsonwebtoken');
 const { get } = require('../config/database');
+const { verify } = require('../utils/jwt');
 
 // ─── Authenticate (Fetch fresh user & permissions from DB) ───
 const authenticate = async (req, res, next) => {
   try {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ success: false, message: 'Unauthorized' });
+    const authHeader = req.headers.authorization || '';
+    const [scheme, token] = authHeader.split(' ');
+    if (scheme !== 'Bearer' || !token || token === 'null' || token === 'undefined') {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-    
-    // Fetch fresh permissions from DB on every request
-    const dbUser = await get(`
-      SELECT u.id, u.role, u.name, u.email, t.permissions 
-      FROM users u 
-      LEFT JOIN teachers t ON u.id = t.user_id 
+    let decoded;
+    try {
+      decoded = verify(token);
+    } catch (err) {
+      return res.status(401).json({ success: false, message: 'Invalid token' });
+    }
+
+    const dbUser = await get(
+      `
+      SELECT u.id, u.role, u.name, u.email, t.permissions
+      FROM users u
+      LEFT JOIN teachers t ON u.id = t.user_id
       WHERE u.id = ?
-    `, [decoded.id]);
+    `,
+      [decoded.id]
+    );
 
-    if (!dbUser) return res.status(401).json({ success: false, message: 'User not found' });
+    if (!dbUser) {
+      return res.status(401).json({ success: false, message: 'User not found' });
+    }
 
-    req.user = dbUser; // Now req.user has permissions!
+    req.user = dbUser;
     next();
   } catch (err) {
-    return res.status(401).json({ success: false, message: 'Invalid token' });
+    console.error('Auth middleware DB error:', err);
+    return res.status(500).json({ success: false, message: 'Authentication lookup failed' });
   }
 };
 
@@ -55,16 +68,16 @@ const checkPermission = (permissionName) => {
           perms = req.user.permissions;
         }
       } catch (e) {
-        console.error("JSON Parse Error in Permissions:", e);
+        console.error('JSON Parse Error in Permissions:', e);
       }
 
       if (perms[permissionName] === true) {
         return next();
       }
 
-      return res.status(403).json({ 
-        success: false, 
-        message: `Forbidden: Missing ${permissionName} permission. Please log out and log back in.` 
+      return res.status(403).json({
+        success: false,
+        message: `Forbidden: Missing ${permissionName} permission. Please log out and log back in.`
       });
     }
 
@@ -74,44 +87,33 @@ const checkPermission = (permissionName) => {
 };
 
 // ─── Attach Student ID (Helper for student routes) ───
-// Assuming you had this in your original file, I am adding a basic version.
-// If your original one does something else, keep it.
-// middleware/auth.js
-
-// ─── Attach Student ID (Helper for student routes) ───
 const attachStudentId = async (req, res, next) => {
   try {
-    // 1. If the user is a student, find THEIR student profile
     if (req.user.role === 'student') {
       const student = await get(`SELECT id FROM students WHERE user_id = ?`, [req.user.id]);
       if (!student) {
         return res.status(404).json({ success: false, message: 'Student profile not found' });
       }
       req.params.studentId = student.id;
-      req.studentId = student.id; 
+      req.studentId = student.id;
       return next();
     }
 
-    // 2. If the user is Admin or Teacher, they don't need a studentId attached.
-    // They are accessing data for the whole class/school.
     if (req.user.role === 'admin' || req.user.role === 'teacher') {
       return next();
     }
 
-    // 3. For any other role (Parent, Accountant), they MUST provide a studentId in the URL
-    // Example: /api/students/45/overview
     if (req.params.studentId) {
       req.studentId = req.params.studentId;
       return next();
     }
 
-    // 4. If we reach here, it's an unauthorized role or missing ID
     return res.status(403).json({ success: false, message: 'Forbidden: Student ID required' });
-
   } catch (e) {
     next(e);
   }
 };
+
 module.exports = {
   authenticate,
   authorize,

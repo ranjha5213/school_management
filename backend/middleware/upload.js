@@ -2,7 +2,12 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 
-const UPLOAD_ROOT = path.join(__dirname, '..', 'uploads');
+const UPLOAD_ROOT =
+  process.env.UPLOAD_DIR ||
+  path.join(
+    process.env.SCHOOL_DATA_DIR || path.join(__dirname, '..'),
+    'uploads'
+  );
 const AVATARS_DIR = path.join(UPLOAD_ROOT, 'avatars');
 const DOCUMENTS_DIR = path.join(UPLOAD_ROOT, 'documents');
 
@@ -59,6 +64,7 @@ const avatarUpload = multer({
 // Attach avatar properties to the multer instance export for full backward compatibility
 upload.avatarUpload = avatarUpload;
 upload.AVATARS_DIR = AVATARS_DIR;
+upload.DOCUMENTS_DIR = DOCUMENTS_DIR;
+upload.UPLOAD_ROOT = UPLOAD_ROOT;
 
 module.exports = upload;
-

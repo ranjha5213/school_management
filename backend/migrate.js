@@ -2,6 +2,7 @@
 "use strict";
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
@@ -34,16 +35,37 @@ function getUnpackedDir(dirPath) {
   );
 }
 
+function resolveSqliteCli() {
+  const exeName = process.platform === "win32" ? "sqlite3.exe" : "sqlite3";
+  const unpackedDir = getUnpackedDir(__dirname);
+  const candidates = [
+    process.env.SQLITE3_BIN,
+    process.resourcesPath ? path.join(process.resourcesPath, "bin", exeName) : null,
+    path.join(unpackedDir, "bin", exeName),
+    path.join(__dirname, "bin", exeName),
+  ].filter(Boolean);
+
+  return candidates.find((p) => fs.existsSync(p)) || "sqlite3";
+}
+
 function resolvePathOption(raw) {
   if (!raw) return null;
   return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+}
+
+function resolveWritableDataRoot() {
+  return (
+    process.env.SCHOOL_DATA_DIR ||
+    process.env.APP_DATA_DIR ||
+    path.join(os.tmpdir(), "school-management")
+  );
 }
 
 function resolveDbPath(overridePath) {
   const raw =
     overridePath ||
     process.env.DB_PATH ||
-    path.resolve(__dirname, "school_management.db");
+    path.join(resolveWritableDataRoot(), "school_management.db");
   const resolved = resolvePathOption(raw);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   return resolved;
@@ -53,7 +75,7 @@ function resolveBackupDir(overrideDir) {
   const raw =
     overrideDir ||
     process.env.BACKUP_DIR ||
-    path.resolve(__dirname, "../backups");
+    path.join(resolveWritableDataRoot(), "backups");
   const resolved = resolvePathOption(raw);
   fs.mkdirSync(resolved, { recursive: true });
   return resolved;
@@ -95,17 +117,18 @@ function formatExecError(err, context = "sqlite3") {
 }
 
 function runSql(dbPath, sql, { json = false } = {}) {
+  const sqliteBin = resolveSqliteCli();
   const args = [];
   if (json) args.push("-json");
   args.push(dbPath, sql);
   try {
-    const out = execFileSync("sqlite3", args, {
+    const out = execFileSync(sqliteBin, args, {
       encoding: "utf8",
       maxBuffer: 10 * 1024 * 1024,
     });
     return json ? JSON.parse(out.trim() || "[]") : out.trim();
   } catch (err) {
-    throw new Error(formatExecError(err, "SQLite query failed"));
+    throw new Error(formatExecError(err, "SQLite query failed"), { cause: err });
   }
 }
 
@@ -119,14 +142,18 @@ function ensureDatabaseReady(dbPath, schemaFile) {
   if (!fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0) {
     if (schemaFile && fs.existsSync(schemaFile)) {
       console.log(`Initializing new school database from ${schemaFile}...`);
+      const sqliteBin = resolveSqliteCli();
       const schemaSql = fs.readFileSync(schemaFile, "utf8");
       try {
-        execFileSync("sqlite3", [dbPath], {
+        execFileSync(sqliteBin, [dbPath], {
           input: schemaSql,
           stdio: ["pipe", "inherit", "inherit"],
         });
       } catch (err) {
-        throw new Error(formatExecError(err, `Failed initializing schema from ${schemaFile}`));
+        throw new Error(
+          formatExecError(err, `Failed initializing schema from ${schemaFile}`),
+          { cause: err }
+        );
       }
     } else {
       throw new Error(
@@ -178,7 +205,7 @@ function initMigrationsTable(dbPath) {
         `ALTER TABLE schema_migrations ADD COLUMN status TEXT NOT NULL DEFAULT 'applied';`
       );
     }
-  } catch (_) {
+  } catch {
     // Older SQLite: status column wasn't added; treat everything as applied.
   }
 }
@@ -320,20 +347,20 @@ function executeInTransaction(dbPath, fnOrSql) {
     return;
   }
 
+  const sqliteBin = resolveSqliteCli();
   const sql = String(fnOrSql);
   const hasOwnBegin = /(^|\n)\s*BEGIN\b[^;]*;/i.test(sql);
-
   const wrapped = hasOwnBegin ? sql : `BEGIN IMMEDIATE;\n${sql}\nCOMMIT;`;
 
   try {
-    execFileSync("sqlite3", [dbPath], {
+    execFileSync(sqliteBin, [dbPath], {
       input: wrapped,
       stdio: ["pipe", "pipe", "pipe"],
       encoding: "utf8",
       maxBuffer: 10 * 1024 * 1024,
     });
   } catch (err) {
-    throw new Error(formatExecError(err, "SQL migration execution failed"));
+    throw new Error(formatExecError(err, "SQL migration execution failed"), { cause: err });
   }
 }
 
@@ -478,11 +505,11 @@ function runMigrations(options = {}) {
       }
       report(`  ✗ FAILED ${m.name}: ${err.message}`);
       const wrappedErr = new Error(
-        `Migration "${m.name}" failed on ${dbPath}: ${err.message}`
+        `Migration "${m.name}" failed on ${dbPath}: ${err.message}`,
+        { cause: err }
       );
       wrappedErr.migrationName = m.name;
       wrappedErr.dbPath = dbPath;
-      wrappedErr.cause = err;
       throw wrappedErr;
     }
   }
@@ -518,7 +545,7 @@ if (require.main === module) {
           "  --help, -h             Show this help message",
           "",
           "Env vars:",
-          "  DB_PATH, BACKUP_DIR, MIGRATIONS_DIR, SCHEMA_FILE",
+          "  DB_PATH, BACKUP_DIR, MIGRATIONS_DIR, SCHEMA_FILE, SQLITE3_BIN",
         ].join("\n")
       );
       process.exit(0);
@@ -544,7 +571,10 @@ if (require.main === module) {
       statusOnly: cli.statusOnly,
     });
   } catch (err) {
-    console.error("Migration failed:", err.message);
+    console.error(err?.message || String(err));
+    if (err?.cause) {
+      console.error("Cause:", err.cause?.message || err.cause);
+    }
     process.exit(1);
   }
 }
@@ -557,4 +587,3 @@ module.exports = {
   resolveMigrationsDir,
   resolveSchemaFile,
 };
-

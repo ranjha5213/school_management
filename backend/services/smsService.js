@@ -72,9 +72,15 @@ function render(tpl, vars) {
 }
 
 function sanitizeBody(body) {
-  // Strip NUL bytes (would break spawn args) and collapse control chars
-  // except newlines/tabs.
-  let s = String(body).replace(/\u0000/g, '').replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  // Strip NUL bytes (would break spawn args) and ASCII control chars (0x00-0x1F)
+  // except TAB (0x09), LF (0x0A), and CR (0x0D).
+  let s = Array.from(String(body))
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      if (code >= 0x20) return true;
+      return code === 0x09 || code === 0x0a || code === 0x0d;
+    })
+    .join('');
   if (s.length > MAX_BODY_LEN) {
     log.warn(`body truncated ${s.length} → ${MAX_BODY_LEN}`);
     s = s.slice(0, MAX_BODY_LEN);

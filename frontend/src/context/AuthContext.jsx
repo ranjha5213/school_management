@@ -13,7 +13,10 @@ export function AuthProvider({ children }) {
     if (!token) { setLoading(false); return; }
     authApi.me()
       .then(setUser)
-      .catch(() => localStorage.removeItem('token'))
+      .catch(() => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh');
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -23,12 +26,19 @@ export function AuthProvider({ children }) {
   }, [user]);
 
   const login = async (creds) => {
-    const res = await authApi.login(creds);
-    const token = res.token;
-    const u = res.user;
-    if (token) localStorage.setItem('token', token);
-    if (res.refresh) localStorage.setItem('refresh', res.refresh);
-    setUser(u);
+    const raw = await authApi.login(creds);
+    const payload = raw?.data?.token ? raw.data : raw;
+    const token = payload?.token;
+    const refresh = payload?.refresh;
+    const u = payload?.user;
+
+    if (!token) {
+      throw new Error('Login succeeded but no access token was returned.');
+    }
+
+    localStorage.setItem('token', token);
+    if (refresh) localStorage.setItem('refresh', refresh);
+    setUser(u ?? null);
     return u;
   };
 

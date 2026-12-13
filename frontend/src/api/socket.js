@@ -6,9 +6,11 @@ export const connectSocket = () => {
   const token = localStorage.getItem('token');
   if (!token) return null;
   if (socket) return socket;
-  socket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000', {
+
+  const socketUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin;
+  socket = io(socketUrl, {
     auth: { token },
-    transports: ['websocket'],
+    transports: ['websocket', 'polling'],
   });
   return socket;
 };

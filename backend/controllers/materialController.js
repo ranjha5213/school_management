@@ -1,4 +1,5 @@
 const path = require('path');
+const os = require('os');
 const fs = require('fs');
 const MaterialModel = require('../models/materialModel');
 const ApprovalModel = require('../models/approvalModel');
@@ -8,6 +9,13 @@ const logger = require('../utils/logger');
 const realtime = require('../realtime/socket');
 
 const KINDS = ['lecture', 'notice', 'assignment', 'other'];
+
+function resolveUploadsDir() {
+  if (process.env.UPLOAD_DIR) return process.env.UPLOAD_DIR;
+  if (process.env.UPLOADS_DIR) return process.env.UPLOADS_DIR;
+  if (process.env.SCHOOL_DATA_DIR) return path.join(process.env.SCHOOL_DATA_DIR, 'uploads');
+  return path.join(os.tmpdir(), 'school-management', 'uploads');
+}
 
 // ─── List (role-aware) ───
 const listMaterials = async (req, res, next) => {
@@ -111,10 +119,14 @@ const deleteMaterial = async (req, res, next) => {
     if (req.user.role !== 'admin' && m.uploaded_by !== req.user.id)
       return apiResponse(res, 403, false, 'Only the uploader or admin can delete');
 
-    // Best-effort file removal
+    // Best-effort file removal from writable uploads directory
     try {
-      const fp = path.join(__dirname, '..', m.file_url.replace(/^\/uploads\//, 'uploads/'));
-      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      const uploadsDir = resolveUploadsDir();
+      const relPath = String(m.file_url || '').replace(/^\/uploads\/?/, '');
+      const fp = path.resolve(uploadsDir, relPath);
+      if (fp.startsWith(path.resolve(uploadsDir) + path.sep) && fs.existsSync(fp)) {
+        fs.unlinkSync(fp);
+      }
     } catch {}
 
     await MaterialModel.remove(id);

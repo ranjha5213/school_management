@@ -3,82 +3,483 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"
+  />
   <title>Activate License — School Management System</title>
   <style>
+    :root {
+      --bg: #eef2f7;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --ok-bg: #ecfdf5;
+      --ok-text: #166534;
+      --ok-border: #86efac;
+      --err-bg: #fef2f2;
+      --err-text: #991b1b;
+      --err-border: #fca5a5;
+      --warn-bg: #fffbeb;
+      --warn-text: #92400e;
+      --warn-border: #fcd34d;
+    }
+
+    * { box-sizing: border-box; }
+
     body {
-      font-family: system-ui, -apple-system, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
+      margin: 0;
+      min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 100vh;
-      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     }
+
     .card {
-      background: #fff;
-      padding: 28px;
-      border-radius: 10px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
       width: 100%;
-      max-width: 440px;
+      max-width: 500px;
+      background: var(--card);
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 26px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.08);
     }
-    h1 { font-size: 20px; margin: 0 0 8px; }
-    p { font-size: 14px; color: #4b5563; margin: 0 0 18px; }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #eff6ff;
+      color: var(--accent);
+      border: 1px solid #bfdbfe;
+      white-space: nowrap;
+    }
+
+    .subtitle {
+      margin: 0 0 18px;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+
+    .status-banner {
+      display: none;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      border: 1px solid transparent;
+    }
+
+    .status-banner.warn {
+      display: block;
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      border-color: var(--warn-border);
+    }
+
+    label {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #334155;
+    }
+
     textarea {
       width: 100%;
-      height: 84px;
-      padding: 10px;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      font-family: monospace;
-      font-size: 13px;
-      box-sizing: border-box;
+      height: 104px;
+      padding: 11px 12px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: #f8fafc;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+      font-size: 12.5px;
+      line-height: 1.45;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
     }
-    button {
+
+    textarea:focus {
+      background: #ffffff;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
       margin-top: 14px;
-      width: 100%;
-      padding: 10px 16px;
-      background: #1d4ed8;
-      color: #fff;
-      border: none;
-      border-radius: 6px;
-      font-size: 15px;
-      cursor: pointer;
     }
-    button:hover { background: #1e40af; }
-    .msg { margin-top: 12px; font-size: 13px; min-height: 18px; }
-    .err { color: #b91c1c; }
-    .ok { color: #15803d; }
+
+    button {
+      border: none;
+      border-radius: 9px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      flex: 1;
+      padding: 11px 16px;
+      background: var(--accent);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      padding: 11px 13px;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #e2e8f0;
+    }
+
+    .spinner {
+      display: none;
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    .loading .spinner { display: inline-block; }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .feedback {
+      display: none;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.4;
+      word-break: break-word;
+      border: 1px solid transparent;
+    }
+
+    .feedback.err {
+      display: block;
+      background: var(--err-bg);
+      color: var(--err-text);
+      border-color: var(--err-border);
+    }
+
+    .feedback.ok {
+      display: block;
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      border-color: var(--ok-border);
+    }
+
+    .feedback.info {
+      display: block;
+      background: #eff6ff;
+      color: #1e3a8a;
+      border-color: #bfdbfe;
+    }
+
+    .meta {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .meta-left {
+      min-width: 0;
+    }
+
+    .meta-label {
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 2px;
+    }
+
+    code {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--text);
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 5px;
+      user-select: all;
+      word-break: break-all;
+    }
+
+    .btn-copy {
+      padding: 6px 10px;
+      font-size: 12px;
+      background: #ffffff;
+      color: #334155;
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .btn-copy:hover:not(:disabled) {
+      background: #f8fafc;
+    }
+
+    .hint {
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: #64748b;
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1>License Activation</h1>
-    <p>Enter your School Management System license key to unlock offline access.</p>
-    <textarea id="keyInput" placeholder="SM1-..."></textarea>
-    <button id="activateBtn" type="button">Activate License</button>
-    <div id="msg" class="msg"></div>
-  </div>
+  <main class="card" aria-labelledby="title">
+    <div class="header">
+      <h1 id="title">License Activation</h1>
+      <span class="badge">Offline Ed25519</span>
+    </div>
+    <p class="subtitle">
+      Paste your <code>SM2-...</code> license key to verify its signature locally and unlock the application.
+    </p>
+
+    <div id="statusBanner" class="status-banner" role="note"></div>
+
+    <label for="keyInput">License Key</label>
+    <textarea
+      id="keyInput"
+      placeholder="SM2-eyJ2IjoxLC..."
+      spellcheck="false"
+      autocomplete="off"
+      autocorrect="off"
+      autocapitalize="off"
+    ></textarea>
+
+    <div class="actions">
+      <button id="activateBtn" class="btn-primary" type="button">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="btnLabel">Activate License</span>
+      </button>
+      <button id="clearBtn" class="btn-secondary" type="button">Clear</button>
+    </div>
+
+    <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+
+    <section class="meta" aria-label="Machine fingerprint">
+      <div class="meta-left">
+        <div class="meta-label">Machine ID</div>
+        <code id="machineId">Loading...</code>
+      </div>
+      <button id="copyIdBtn" class="btn-copy" type="button" disabled>Copy ID</button>
+    </section>
+
+    <div class="hint">Tip: Press <strong>Ctrl+Enter</strong> to activate. Share the Machine ID only if your key is hardware-bound.</div>
+  </main>
 
   <script>
-    const btn = document.getElementById("activateBtn");
-    const input = document.getElementById("keyInput");
-    const msg = document.getElementById("msg");
+    (() => {
+      const api = window.schoolLicense;
+      const keyInput = document.getElementById("keyInput");
+      const activateBtn = document.getElementById("activateBtn");
+      const btnLabel = document.getElementById("btnLabel");
+      const clearBtn = document.getElementById("clearBtn");
+      const copyIdBtn = document.getElementById("copyIdBtn");
+      const feedback = document.getElementById("feedback");
+      const statusBanner = document.getElementById("statusBanner");
+      const machineIdEl = document.getElementById("machineId");
 
-    btn.addEventListener("click", async () => {
-      msg.className = "msg";
-      msg.textContent = "Verifying...";
-      const res = await window.schoolLicense.activate(input.value);
-      if (res.valid) {
-        msg.className = "msg ok";
-        msg.textContent = `Activated for ${res.org} (${res.expires}). Launching...`;
-      } else {
-        msg.className = "msg err";
-        msg.textContent = res.reason || "Activation failed.";
+      let busy = false;
+      let currentMachineId = "";
+
+      function setFeedback(message, kind = "") {
+        feedback.className = kind ? `feedback ${kind}` : "feedback";
+        feedback.textContent = message || "";
       }
-    });
+
+      function setBusy(state, label = "Activate License") {
+        busy = state;
+        activateBtn.disabled = state;
+        clearBtn.disabled = state;
+        keyInput.disabled = state;
+        btnLabel.textContent = label;
+        activateBtn.classList.toggle("loading", state);
+      }
+
+      function normalizeKey(raw) {
+        return String(raw || "").replace(/\s+/g, "").trim();
+      }
+
+      async function loadInitialState() {
+        if (!api) {
+          statusBanner.className = "status-banner warn";
+          statusBanner.textContent =
+            "License bridge is unavailable. Restart the application or verify preload.js.";
+          machineIdEl.textContent = "Unavailable";
+          activateBtn.disabled = true;
+          return;
+        }
+
+        try {
+          if (typeof api.getMachineInfo === "function") {
+            const info = await api.getMachineInfo();
+            if (info && info.machineId) {
+              currentMachineId = String(info.machineId);
+              machineIdEl.textContent = currentMachineId;
+              copyIdBtn.disabled = false;
+            } else {
+              machineIdEl.textContent = "Unavailable";
+            }
+          }
+        } catch {
+          machineIdEl.textContent = "Unavailable";
+        }
+
+        try {
+          if (typeof api.status === "function") {
+            const st = await api.status();
+            if (st && st.valid === false && st.reason) {
+              statusBanner.className = "status-banner warn";
+              statusBanner.textContent = `Previous license check: ${st.reason}`;
+            }
+          }
+        } catch {
+          // Ignore non-fatal status lookup error
+        }
+      }
+
+      async function activate() {
+        if (busy) return;
+        const key = normalizeKey(keyInput.value);
+
+        if (!key) {
+          setFeedback("Please paste a license key before activating.", "err");
+          keyInput.focus();
+          return;
+        }
+
+        if (!key.startsWith("SM2-") || !key.slice(4).includes(".")) {
+          setFeedback("Invalid format. Expected an SM2-<payload>.<signature> key.", "err");
+          keyInput.focus();
+          return;
+        }
+
+        if (!api || typeof api.activate !== "function") {
+          setFeedback("License bridge is unavailable. Restart the application.", "err");
+          return;
+        }
+
+        setBusy(true, "Verifying...");
+        setFeedback("Validating Ed25519 signature and expiration...", "info");
+
+        try {
+          const result = await api.activate(key);
+          if (result && result.valid) {
+            const org = result.org || "Licensed Institution";
+            const expires = result.expires || "Lifetime";
+            const boundNote = result.machineBound ? " · Machine-bound" : "";
+            setFeedback(`Activated for ${org} (${expires}${boundNote}). Launching...`, "ok");
+            btnLabel.textContent = "Activated";
+            activateBtn.classList.remove("loading");
+            return;
+          }
+
+          setFeedback((result && result.reason) || "License verification failed.", "err");
+          setBusy(false, "Activate License");
+          keyInput.focus();
+        } catch (err) {
+          setFeedback((err && err.message) || "Unexpected error during activation.", "err");
+          setBusy(false, "Activate License");
+        }
+      }
+
+      keyInput.addEventListener("paste", () => {
+        setTimeout(() => {
+          const cleaned = normalizeKey(keyInput.value);
+          if (cleaned && cleaned !== keyInput.value) {
+            keyInput.value = cleaned;
+          }
+        }, 0);
+      });
+
+      keyInput.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          event.preventDefault();
+          activate();
+        }
+      });
+
+      clearBtn.addEventListener("click", () => {
+        if (busy) return;
+        keyInput.value = "";
+        setFeedback("");
+        keyInput.focus();
+      });
+
+      copyIdBtn.addEventListener("click", async () => {
+        if (!currentMachineId) return;
+        try {
+          await navigator.clipboard.writeText(currentMachineId);
+          const prev = copyIdBtn.textContent;
+          copyIdBtn.textContent = "Copied";
+          setTimeout(() => {
+            copyIdBtn.textContent = prev;
+          }, 1400);
+        } catch {
+          setFeedback("Could not copy Machine ID automatically; select it manually.", "info");
+        }
+      });
+
+      activateBtn.addEventListener("click", activate);
+
+      loadInitialState();
+    })();
   </script>
 </body>
 </html>
-
