@@ -179,7 +179,7 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 
 async function startServer() {
   try {
-    runMigrations({
+    await runMigrations({
       dbPath: DB_PATH,
       backupDir: BACKUP_DIR,
       noBackup: process.env.SKIP_STARTUP_BACKUP === '1',
