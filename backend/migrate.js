@@ -3,7 +3,8 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const sqlite3 = require("sqlite3").verbose();
+const { hash } = require("./utils/password");
 
 // ─── .env loader (no external deps) ───
 const envPath = path.resolve(process.cwd(), ".env");
@@ -86,34 +87,43 @@ function resolveSchemaFile(overrideFile) {
 }
 
 // ─── SQL helpers ───
-function formatExecError(err, context = "sqlite3") {
-  const stderr = err?.stderr ? String(err.stderr).trim() : "";
-  const stdout = err?.stdout ? String(err.stdout).trim() : "";
-  const base = err?.message ? String(err.message).trim() : String(err);
-  const details = [stderr, stdout].filter(Boolean).join(" | ");
-  return details ? `${context}: ${base} (${details})` : `${context}: ${base}`;
-}
-
-function runSql(dbPath, sql, { json = false } = {}) {
-  const args = [];
-  if (json) args.push("-json");
-  args.push(dbPath, sql);
-  try {
-    const out = execFileSync("sqlite3", args, {
-      encoding: "utf8",
-      maxBuffer: 10 * 1024 * 1024,
+function openDatabase(dbPath) {
+  return new Promise((resolve, reject) => {
+    const db = new sqlite3.Database(dbPath, (err) => {
+      if (err) reject(err);
+      else resolve(db);
     });
-    return json ? JSON.parse(out.trim() || "[]") : out.trim();
-  } catch (err) {
-    throw new Error(formatExecError(err, "SQLite query failed"));
-  }
+  });
 }
 
-function sqlEscape(val) {
-  return String(val).replace(/'/g, "''");
+function runSql(db, sql) {
+  return new Promise((resolve, reject) => {
+    db.exec(sql, (err) => (err ? reject(err) : resolve()));
+  });
 }
 
-function ensureDatabaseReady(dbPath, schemaFile) {
+function getRows(db, sql) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, (err, rows) => (err ? reject(err) : resolve(rows)));
+  });
+}
+
+function getRow(db, sql) {
+  return new Promise((resolve, reject) => {
+    db.get(sql, (err, row) => (err ? reject(err) : resolve(row)));
+  });
+}
+
+function runStatement(db, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function (err) {
+      if (err) reject(err);
+      else resolve({ lastID: this.lastID, changes: this.changes });
+    });
+  });
+}
+
+async function ensureDatabaseReady(db, dbPath, schemaFile) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
   if (!fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0) {
@@ -121,12 +131,16 @@ function ensureDatabaseReady(dbPath, schemaFile) {
       console.log(`Initializing new school database from ${schemaFile}...`);
       const schemaSql = fs.readFileSync(schemaFile, "utf8");
       try {
-        execFileSync("sqlite3", [dbPath], {
-          input: schemaSql,
-          stdio: ["pipe", "inherit", "inherit"],
-        });
+        await runSql(db, `BEGIN IMMEDIATE;\n${schemaSql}\nCOMMIT;`);
       } catch (err) {
-        throw new Error(formatExecError(err, `Failed initializing schema from ${schemaFile}`));
+        try {
+          await runSql(db, "ROLLBACK;");
+        } catch (rollbackErr) {
+          err.message = `${err.message}; rollback failed: ${rollbackErr.message}`;
+        }
+        throw new Error(`Failed initializing schema from ${schemaFile}: ${err.message}`, {
+          cause: err,
+        });
       }
     } else {
       throw new Error(
@@ -136,7 +150,7 @@ function ensureDatabaseReady(dbPath, schemaFile) {
   }
 }
 
-function createBackup(dbPath, backupDir) {
+async function createBackup(db, dbPath, backupDir) {
   if (!fs.existsSync(dbPath)) return null;
   fs.mkdirSync(backupDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -146,7 +160,8 @@ function createBackup(dbPath, backupDir) {
   if (fs.existsSync(backupFile)) {
     backupFile = path.join(backupDir, `${base}_${stamp}_${suffix}.db`);
   }
-  runSql(dbPath, `.backup '${sqlEscape(backupFile)}'`);
+  const escapedBackupFile = backupFile.replace(/'/g, "''");
+  await runSql(db, `VACUUM INTO '${escapedBackupFile}';`);
   if (!fs.existsSync(backupFile) || fs.statSync(backupFile).size === 0) {
     throw new Error(`Backup verification failed (empty file): ${backupFile}`);
   }
@@ -154,9 +169,9 @@ function createBackup(dbPath, backupDir) {
   return backupFile;
 }
 
-function initMigrationsTable(dbPath) {
-  runSql(
-    dbPath,
+async function initMigrationsTable(db) {
+  await runSql(
+    db,
     `
     PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;
@@ -171,75 +186,75 @@ function initMigrationsTable(dbPath) {
 
   // Backfill status column for older installs
   try {
-    const cols = runSql(dbPath, `PRAGMA table_info("schema_migrations");`, { json: true });
+    const cols = await getRows(db, `PRAGMA table_info("schema_migrations");`);
     if (!cols.some((c) => c.name === "status")) {
-      runSql(
-        dbPath,
+      await runSql(
+        db,
         `ALTER TABLE schema_migrations ADD COLUMN status TEXT NOT NULL DEFAULT 'applied';`
       );
     }
-  } catch (_) {
-    // Older SQLite: status column wasn't added; treat everything as applied.
+  } catch (err) {
+    throw new Error(`Failed to initialize schema_migrations: ${err.message}`, { cause: err });
   }
 }
 
-function hasColumn(dbPath, tableName, columnName) {
+async function hasColumn(db, tableName, columnName) {
   const safeTable = String(tableName).replace(/"/g, '""');
-  const rows = runSql(dbPath, `PRAGMA table_info("${safeTable}");`, { json: true });
+  const rows = await getRows(db, `PRAGMA table_info("${safeTable}");`);
   return rows.some((col) => col.name === columnName);
 }
 
-function addColumnIfMissing(dbPath, tableName, columnName, columnDefSql) {
-  if (!hasColumn(dbPath, tableName, columnName)) {
+async function addColumnIfMissing(db, tableName, columnName, columnDefSql) {
+  if (!(await hasColumn(db, tableName, columnName))) {
     console.log(`  + Adding column ${tableName}.${columnName}`);
-    runSql(
-      dbPath,
+    await runSql(
+      db,
       `ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefSql};`
     );
   }
 }
 
-function getAppliedMigrations(dbPath) {
-  const rows = runSql(
-    dbPath,
+async function getAppliedMigrations(db) {
+  const rows = await getRows(
+    db,
     `SELECT name FROM schema_migrations WHERE status = 'applied' ORDER BY id ASC;`,
-    { json: true }
   );
   return new Set(rows.map((r) => r.name));
 }
 
-function recordMigration(dbPath, name, status = "applied") {
-  runSql(
-    dbPath,
+function recordMigration(db, name, status = "applied") {
+  return runStatement(
+    db,
     `INSERT INTO schema_migrations (name, status, applied_at)
-       VALUES ('${sqlEscape(name)}', '${sqlEscape(status)}', CURRENT_TIMESTAMP)
+       VALUES (?, ?, CURRENT_TIMESTAMP)
      ON CONFLICT(name) DO UPDATE SET status = excluded.status,
-                                     applied_at = CURRENT_TIMESTAMP;`
+                                     applied_at = CURRENT_TIMESTAMP;`,
+    [name, status]
   );
 }
 
-function buildBuiltinMigrations(dbPath) {
+function buildBuiltinMigrations(db) {
   return [
     {
       name: "001_sync_people_and_library_columns",
-      up() {
-        addColumnIfMissing(dbPath, "students", "status", "VARCHAR(20) NOT NULL DEFAULT 'active'");
-        addColumnIfMissing(dbPath, "students", "is_active", "INTEGER NOT NULL DEFAULT 1");
-        addColumnIfMissing(dbPath, "students", "name_en", "VARCHAR(100)");
-        addColumnIfMissing(dbPath, "students", "guardian_name_en", "VARCHAR(100)");
-        addColumnIfMissing(dbPath, "teachers", "permissions", "TEXT DEFAULT '{}'");
-        addColumnIfMissing(dbPath, "book_issues", "fine_amount", "REAL DEFAULT 0");
-        addColumnIfMissing(dbPath, "sms_log", "sent_on", "DATE");
-        addColumnIfMissing(dbPath, "sms_log", "updated_at", "DATETIME");
-        addColumnIfMissing(dbPath, "attendance", "period_number", "INTEGER DEFAULT NULL");
-        addColumnIfMissing(dbPath, "attendance", "session", "TEXT DEFAULT 'full_day'");
+      async up() {
+        await addColumnIfMissing(db, "students", "status", "VARCHAR(20) NOT NULL DEFAULT 'active'");
+        await addColumnIfMissing(db, "students", "is_active", "INTEGER NOT NULL DEFAULT 1");
+        await addColumnIfMissing(db, "students", "name_en", "VARCHAR(100)");
+        await addColumnIfMissing(db, "students", "guardian_name_en", "VARCHAR(100)");
+        await addColumnIfMissing(db, "teachers", "permissions", "TEXT DEFAULT '{}'");
+        await addColumnIfMissing(db, "book_issues", "fine_amount", "REAL DEFAULT 0");
+        await addColumnIfMissing(db, "sms_log", "sent_on", "DATE");
+        await addColumnIfMissing(db, "sms_log", "updated_at", "DATETIME");
+        await addColumnIfMissing(db, "attendance", "period_number", "INTEGER DEFAULT NULL");
+        await addColumnIfMissing(db, "attendance", "session", "TEXT DEFAULT 'full_day'");
       },
     },
     {
       name: "002_ensure_documents_and_ledger_tables",
-      up() {
-        runSql(
-          dbPath,
+      async up() {
+        await runSql(
+          db,
           `
           CREATE TABLE IF NOT EXISTS documents (
             id          INTEGER      PRIMARY KEY AUTOINCREMENT,
@@ -273,9 +288,9 @@ function buildBuiltinMigrations(dbPath) {
     },
     {
       name: "003_ensure_indexes_and_triggers",
-      up() {
-        runSql(
-          dbPath,
+      async up() {
+        await runSql(
+          db,
           `
           CREATE INDEX IF NOT EXISTS idx_students_status ON students(status);
           CREATE INDEX IF NOT EXISTS idx_students_active ON students(is_active);
@@ -298,6 +313,18 @@ function buildBuiltinMigrations(dbPath) {
         );
       },
     },
+    {
+      name: "004_seed_default_administrator",
+      async up() {
+        const passwordHash = await hash("112233");
+        await runStatement(
+          db,
+          `INSERT OR IGNORE INTO users (name, email, password_hash, role, status)
+           VALUES (?, ?, ?, 'admin', 'active')`,
+          ["Mohsin Ali", "mohsin_ali@school.local", passwordHash]
+        );
+      },
+    },
   ];
 }
 
@@ -314,26 +341,21 @@ function getFileMigrations(migrationsDir) {
 }
 
 // ─── Transaction executor ───
-function executeInTransaction(dbPath, fnOrSql) {
-  if (typeof fnOrSql === "function") {
-    fnOrSql();
-    return;
-  }
-
-  const sql = String(fnOrSql);
-  const hasOwnBegin = /(^|\n)\s*BEGIN\b[^;]*;/i.test(sql);
-
-  const wrapped = hasOwnBegin ? sql : `BEGIN IMMEDIATE;\n${sql}\nCOMMIT;`;
-
+async function executeInTransaction(db, fnOrSql) {
+  const sql = typeof fnOrSql === "function" ? null : String(fnOrSql);
+  const hasOwnTransaction = sql && /(^|\n)\s*BEGIN\b[^;]*;/i.test(sql);
   try {
-    execFileSync("sqlite3", [dbPath], {
-      input: wrapped,
-      stdio: ["pipe", "pipe", "pipe"],
-      encoding: "utf8",
-      maxBuffer: 10 * 1024 * 1024,
-    });
+    if (!hasOwnTransaction) await runSql(db, "BEGIN IMMEDIATE;");
+    if (typeof fnOrSql === "function") await fnOrSql();
+    else await runSql(db, sql);
+    if (!hasOwnTransaction) await runSql(db, "COMMIT;");
   } catch (err) {
-    throw new Error(formatExecError(err, "SQL migration execution failed"));
+    try {
+      await runSql(db, "ROLLBACK;");
+    } catch (rollbackErr) {
+      err.message = `${err.message}; rollback failed: ${rollbackErr.message}`;
+    }
+    throw new Error(`SQL migration execution failed: ${err.message}`, { cause: err });
   }
 }
 
@@ -404,7 +426,7 @@ function parseCliArgs(argv) {
   return parsed;
 }
 
-function runMigrations(options = {}) {
+async function runMigrations(options = {}) {
   const dbPath = resolveDbPath(options.dbPath);
   const backupDir = resolveBackupDir(options.backupDir);
   const migrationsDir = resolveMigrationsDir(options.migrationsDir);
@@ -416,88 +438,96 @@ function runMigrations(options = {}) {
 
   report(`Target DB: ${dbPath}`);
   report(`Backup Dir: ${backupDir}`);
-  ensureDatabaseReady(dbPath, schemaFile);
-  initMigrationsTable(dbPath);
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = await openDatabase(dbPath);
+  try {
+    await ensureDatabaseReady(db, dbPath, schemaFile);
+    await runSql(db, "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+    await initMigrationsTable(db);
 
-  const applied = getAppliedMigrations(dbPath);
-  const builtin = buildBuiltinMigrations(dbPath);
-  const fileMigrations = getFileMigrations(migrationsDir);
-  const allMigrations = [
-    ...builtin.map((m) => ({ type: "fn", ...m })),
-    ...fileMigrations.map((m) => ({ type: "sql", ...m })),
-  ];
+    const applied = await getAppliedMigrations(db);
+    const builtin = buildBuiltinMigrations(db);
+    const fileMigrations = getFileMigrations(migrationsDir);
+    const allMigrations = [
+      ...builtin.map((m) => ({ type: "fn", ...m })),
+      ...fileMigrations.map((m) => ({ type: "sql", ...m })),
+    ];
 
-  if (statusOnly) {
-    const allRows = runSql(
-      dbPath,
-      `SELECT name, status FROM schema_migrations ORDER BY id ASC;`,
-      { json: true }
-    );
-    const statusByName = new Map(allRows.map((r) => [r.name, r.status]));
-
-    report("\nMigration Status:");
-    for (const m of allMigrations) {
-      const st =
-        statusByName.get(m.name) ||
-        (applied.has(m.name) ? "applied" : "pending");
-      const label =
-        st === "applied" ? "APPLIED" : st === "failed" ? "FAILED " : "PENDING";
-      report(`  [${label}] ${m.name}`);
-    }
-    return { dbPath, pending: [] };
-  }
-
-  const pending = allMigrations.filter((m) => !applied.has(m.name));
-  if (pending.length === 0) {
-    report("No pending migrations. Database is up to date.");
-    return { dbPath, pending: [] };
-  }
-
-  const integrityBefore = runSql(dbPath, "PRAGMA integrity_check;");
-
-  if (!noBackup) {
-    createBackup(dbPath, backupDir);
-  }
-
-  for (const m of pending) {
-    report(`Applying ${m.name}...`);
-    try {
-      if (m.type === "fn") {
-        executeInTransaction(dbPath, m.up);
-      } else {
-        const sqlContent = fs.readFileSync(m.filePath, "utf8");
-        executeInTransaction(dbPath, sqlContent);
-      }
-      recordMigration(dbPath, m.name, "applied");
-      report(`  ✓ Applied ${m.name}`);
-    } catch (err) {
-      try {
-        recordMigration(dbPath, m.name, "failed");
-      } catch (recErr) {
-        report(`  ! Could not record failed status for ${m.name}: ${recErr.message}`);
-      }
-      report(`  ✗ FAILED ${m.name}: ${err.message}`);
-      const wrappedErr = new Error(
-        `Migration "${m.name}" failed on ${dbPath}: ${err.message}`
+    if (statusOnly) {
+      const allRows = await getRows(
+        db,
+        `SELECT name, status FROM schema_migrations ORDER BY id ASC;`
       );
-      wrappedErr.migrationName = m.name;
-      wrappedErr.dbPath = dbPath;
-      wrappedErr.cause = err;
-      throw wrappedErr;
-    }
-  }
+      const statusByName = new Map(allRows.map((r) => [r.name, r.status]));
 
-  const integrityAfter = runSql(dbPath, "PRAGMA integrity_check;");
-  report(`Integrity check (before): ${integrityBefore}`);
-  report(`Integrity check (after):  ${integrityAfter}`);
-  if (integrityAfter !== "ok") {
-    throw new Error(
-      `Integrity check failed after migrations on ${dbPath}: ${integrityAfter}. ` +
-        `Restore from the most recent backup in ${backupDir}.`
-    );
+      report("\nMigration Status:");
+      for (const m of allMigrations) {
+        const st =
+          statusByName.get(m.name) ||
+          (applied.has(m.name) ? "applied" : "pending");
+        const label =
+          st === "applied" ? "APPLIED" : st === "failed" ? "FAILED " : "PENDING";
+        report(`  [${label}] ${m.name}`);
+      }
+      return { dbPath, pending: [] };
+    }
+
+    const pending = allMigrations.filter((m) => !applied.has(m.name));
+    if (pending.length === 0) {
+      report("No pending migrations. Database is up to date.");
+      return { dbPath, pending: [] };
+    }
+
+    const integrityBefore = (await getRow(db, "PRAGMA integrity_check;")).integrity_check;
+
+    if (!noBackup) {
+      await createBackup(db, dbPath, backupDir);
+    }
+
+    for (const m of pending) {
+      report(`Applying ${m.name}...`);
+      try {
+        if (m.type === "fn") {
+          await executeInTransaction(db, m.up);
+        } else {
+          const sqlContent = fs.readFileSync(m.filePath, "utf8");
+          await executeInTransaction(db, sqlContent);
+        }
+        await recordMigration(db, m.name, "applied");
+        report(`  ✓ Applied ${m.name}`);
+      } catch (err) {
+        try {
+          await recordMigration(db, m.name, "failed");
+        } catch (recErr) {
+          report(`  ! Could not record failed status for ${m.name}: ${recErr.message}`);
+        }
+        report(`  ✗ FAILED ${m.name}: ${err.message}`);
+        const wrappedErr = new Error(
+          `Migration "${m.name}" failed on ${dbPath}: ${err.message}`
+        );
+        wrappedErr.migrationName = m.name;
+        wrappedErr.dbPath = dbPath;
+        wrappedErr.cause = err;
+        throw wrappedErr;
+      }
+    }
+
+    const integrityAfter = (await getRow(db, "PRAGMA integrity_check;")).integrity_check;
+    report(`Integrity check (before): ${integrityBefore}`);
+    report(`Integrity check (after):  ${integrityAfter}`);
+    if (integrityAfter !== "ok") {
+      throw new Error(
+        `Integrity check failed after migrations on ${dbPath}: ${integrityAfter}. ` +
+          `Restore from the most recent backup in ${backupDir}.`
+      );
+    }
+    report("All migrations completed successfully.");
+    return { dbPath, pending };
+  } finally {
+    await new Promise((resolve, reject) => {
+      db.close((err) => (err ? reject(err) : resolve()));
+    });
   }
-  report("All migrations completed successfully.");
-  return { dbPath, pending };
 }
 
 if (require.main === module) {
@@ -542,6 +572,9 @@ if (require.main === module) {
       schemaFile: cli.schemaFile,
       noBackup: cli.noBackup,
       statusOnly: cli.statusOnly,
+    }).catch((err) => {
+      console.error("Migration failed:", err.message);
+      process.exitCode = 1;
     });
   } catch (err) {
     console.error("Migration failed:", err.message);

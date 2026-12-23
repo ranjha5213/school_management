@@ -15,7 +15,6 @@ CREATE TABLE users (
     created_at       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at       DATETIME
 );
-CREATE TABLE sqlite_sequence(name,seq);
 CREATE INDEX idx_users_role   ON users(role);
 CREATE INDEX idx_users_status ON users(status);
 CREATE TABLE refresh_tokens (

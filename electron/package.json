@@ -5,11 +5,11 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "keygen": "node keygen.js",
-    "pack:win": "electron-builder --win --x64"
+    "pack:win": "npm --prefix ../frontend run build && electron-builder --win --x64"
   },
   "dependencies": {
-    "dotenv": "^16.4.7"
+    "dotenv": "^16.4.7",
+    "sqlite3": "^5.1.7"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.7.2",
@@ -23,22 +23,49 @@
       "output": "dist-electron"
     },
     "asar": true,
-    "asarUnpack": [
-      "../backend/migrations/**",
-      "../backend/schema.sql",
-      "**/*.node"
-    ],
+    "asarUnpack": ["**/*.node"],
     "files": [
       "main.js",
-      "preload.js",
-      "license.js",
-      "activation.html",
-      "package.json",
-      "../backend/**/*",
-      "!../backend/node_modules/**/{test,tests,__tests__,docs,example,examples,*.md}",
-      "../frontend/dist/**/*"
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!node_modules/**",
+          "!logs/**",
+          "!uploads/**",
+          "!backups/**",
+          "!*.db",
+          "!*.sqlite*",
+          "!.env*"
+        ]
+      },
+      {
+        "from": "../backend/node_modules",
+        "to": "backend/node_modules",
+        "filter": [
+          "**/*",
+          "!sqlite3/**",
+          "!**/{test,tests,__tests__,docs,example,examples}/**",
+          "!**/*.md"
+        ]
+      },
+      {
+        "from": "node_modules/sqlite3",
+        "to": "backend/node_modules/sqlite3",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../frontend/dist",
+        "to": "frontend/dist",
+        "filter": ["**/*"]
+      }
     ],
     "win": {
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "nsis",
@@ -57,4 +84,3 @@
     }
   }
 }
-
