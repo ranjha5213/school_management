@@ -1,4 +1,4 @@
-const { run, get, all } = require('../config/database');
+const { run, get, all, transaction } = require('../config/database');
 
 const TeacherModel = {
   // ─── Read ───
@@ -58,7 +58,13 @@ const TeacherModel = {
     return run(sql, [...keys.map((k) => patch[k]), id]);
   },
 
-  remove: (id) => run(`DELETE FROM teachers WHERE id = ?`, [id]),
+  remove: (id, user_id) =>
+    transaction(async () => {
+      await run(`DELETE FROM timetables WHERE teacher_id = ?`, [id]);
+      await run(`DELETE FROM teacher_classes WHERE teacher_id = ?`, [id]);
+      await run(`DELETE FROM teachers WHERE id = ?`, [id]);
+      return run(`DELETE FROM users WHERE id = ?`, [user_id]);
+    }),
 
   // ─── Departments lookup ───
   listDepartments: () => all(`SELECT * FROM departments ORDER BY department_name`),

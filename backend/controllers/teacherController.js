@@ -159,15 +159,7 @@ const deleteTeacher = async (req, res, next) => {
     const t = await TeacherModel.findById(id);
     if (!t) return apiResponse(res, 404, false, 'Teacher not found');
 
-    // block if assigned to a timetable
-    const sections = await TeacherModel.sections(id);
-    if (sections.length && req.query.force !== 'true')
-      return apiResponse(res, 409, false,
-        `Teacher is assigned to ${sections.length} section(s). Pass ?force=true to remove anyway.`);
-
-    await TeacherModel.remove(id);
-    // Soft-disable the user instead of deleting (keeps audit trail)
-    await UserModel.setStatus(t.user_id, 'rejected');
+    await TeacherModel.remove(id, t.user_id);
 
     logger.audit(`Teacher deleted: ${t.name} (id=${id})`);
     return apiResponse(res, 200, true, 'Teacher deleted');
