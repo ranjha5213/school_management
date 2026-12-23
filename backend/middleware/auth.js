@@ -1,5 +1,5 @@
-const jwt = require('jsonwebtoken');
 const { get } = require('../config/database');
+const { verify } = require('../utils/jwt');
 
 // ─── Authenticate (Fetch fresh user & permissions from DB) ───
 const authenticate = async (req, res, next) => {
@@ -7,7 +7,7 @@ const authenticate = async (req, res, next) => {
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+    const decoded = verify(token);
     
     // Fetch fresh permissions from DB on every request
     const dbUser = await get(`
