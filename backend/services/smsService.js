@@ -74,6 +74,7 @@ function render(tpl, vars) {
 function sanitizeBody(body) {
   // Strip NUL bytes (would break spawn args) and collapse control chars
   // except newlines/tabs.
+  // eslint-disable-next-line no-control-regex
   let s = String(body).replace(/\u0000/g, '').replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   if (s.length > MAX_BODY_LEN) {
     log.warn(`body truncated ${s.length} → ${MAX_BODY_LEN}`);
