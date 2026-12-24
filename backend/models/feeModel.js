@@ -22,6 +22,10 @@ const FeeModel = {
     const where = [];
     const params = [];
     if (filters.student_id) { where.push('i.student_id = ?'); params.push(filters.student_id); }
+    if (filters.student_ids) {
+      where.push(`i.student_id IN (${filters.student_ids.map(() => '?').join(', ')})`);
+      params.push(...filters.student_ids);
+    }
     if (filters.status)     { where.push('i.status = ?');     params.push(filters.status); }
     if (where.length) sql += ' WHERE ' + where.join(' AND ');
     sql += ' ORDER BY i.created_at DESC LIMIT 500';

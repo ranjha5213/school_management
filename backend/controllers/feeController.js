@@ -4,12 +4,26 @@ const { apiResponse } = require('../utils/helpers');
 const logger = require('../utils/logger');
 const realtime = require('../realtime/socket');
 const { get } = require('../config/database');
+const { getStudentScope, hasStudentAccess } = require('../utils/policies');
 
 // ─── Invoices ───
 const listInvoices = async (req, res, next) => {
   try {
+    const scope = await getStudentScope(req.user);
+    if (!scope.unrestricted && req.query.student_id) {
+      if (!scope.studentIds.includes(Number(req.query.student_id))) {
+        return apiResponse(res, 403, false, 'Forbidden');
+      }
+    }
+    if (!scope.unrestricted && scope.studentIds.length === 0) {
+      return apiResponse(res, 200, true, 'Invoices', []);
+    }
+
     const rows = await FeeModel.listInvoices({
-      student_id: req.query.student_id ? Number(req.query.student_id) : undefined,
+      student_id: !scope.unrestricted && scope.studentIds.length === 1
+        ? scope.studentIds[0]
+        : (req.query.student_id ? Number(req.query.student_id) : undefined),
+      student_ids: !scope.unrestricted ? scope.studentIds : undefined,
       status: req.query.status || undefined,
     });
     return apiResponse(res, 200, true, 'Invoices', rows);
@@ -21,6 +35,9 @@ const getInvoice = async (req, res, next) => {
     const id = Number(req.params.id);
     const inv = await FeeModel.findInvoice(id);
     if (!inv) return apiResponse(res, 404, false, 'Invoice not found');
+    if (!(await hasStudentAccess(req.user, inv.student_id))) {
+      return apiResponse(res, 403, false, 'Forbidden');
+    }
     const payments = await FeeModel.listPayments(id);
     return apiResponse(res, 200, true, 'Invoice', { invoice: inv, payments });
   } catch (e) { next(e); }

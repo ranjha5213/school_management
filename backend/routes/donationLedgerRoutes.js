@@ -2,17 +2,14 @@
 const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/donationLedgerController');
+const { authenticate, authorize } = require('../middleware/auth');
 
-// Optional: uncomment if you want JWT auth from middleware/auth.js
-// const { authenticate } = require('../middleware/auth');
-// router.use(authenticate);
+const canManageDonations = [authenticate, authorize('admin', 'accountant')];
 
-router.use(ctrl.init);
-
-router.get('/ledger', ctrl.getLedger);
-router.post('/ledger', ctrl.createLedgerEntry);
-router.post('/donations', ctrl.createDonation);
-router.get('/donations/:id/receipt.pdf', ctrl.downloadDonationReceiptPdf);
+router.get('/ledger', ...canManageDonations, ctrl.init, ctrl.getLedger);
+router.post('/ledger', ...canManageDonations, ctrl.init, ctrl.createLedgerEntry);
+router.post('/donations', ...canManageDonations, ctrl.init, ctrl.createDonation);
+router.get('/donations/:id/receipt.pdf', ...canManageDonations, ctrl.init, ctrl.downloadDonationReceiptPdf);
 
 module.exports = router;
 

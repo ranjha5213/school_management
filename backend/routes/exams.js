@@ -1,6 +1,7 @@
 const express = require('express');
 const c = require('../controllers/examController');
 const { authenticate, authorize } = require('../middleware/auth');
+const { requireStudentAccess } = require('../utils/policies');
 
 const router = express.Router();
 router.use(authenticate);
@@ -19,6 +20,9 @@ router.delete('/:id', authorize('admin'), c.deleteExam);
 // Marks
 router.post('/marks', authorize('admin', 'teacher'), c.saveMarks);
 router.delete('/marks/:markId', authorize('admin', 'teacher'), c.deleteMark);
-router.get('/student/:studentId', authorize('admin', 'teacher', 'student', 'parent'), c.getStudentMarks);
+router.get('/student/:studentId',
+  authorize('admin', 'teacher', 'student', 'parent'),
+  requireStudentAccess('studentId'),
+  c.getStudentMarks);
 
 module.exports = router;
