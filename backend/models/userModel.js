@@ -50,6 +50,8 @@ const UserModel = {
 
   setPassword: (id, password_hash) =>
     run(`UPDATE users SET password_hash = ? WHERE id = ?`, [password_hash, id]),
+
+  remove: (id) => run(`DELETE FROM users WHERE id = ?`, [id]),
 };
 
 module.exports = UserModel;

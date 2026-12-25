@@ -1,4 +1,6 @@
 const ClassModel = require('../models/classModel');
+const StudentModel = require('../models/studentModel');
+const { all } = require('../config/database');
 const { apiResponse } = require('../utils/helpers');
 const logger = require('../utils/logger');
 
@@ -70,17 +72,20 @@ const deleteClass = async (req, res, next) => {
     if (!cls) return apiResponse(res, 404, false, 'Class not found');
 
     const hasSections = await ClassModel.classHasSections(id);
-    if (hasSections)
+    if (hasSections && req.query.cascade !== 'true')
       return apiResponse(res, 409, false,
         'This class has sections. Delete its sections first or use ?cascade=true');
 
     if (req.query.cascade === 'true') {
       const sections = await ClassModel.listSections(id);
       for (const s of sections) {
-        const hasStudents = await ClassModel.sectionHasStudents(s.id);
-        if (hasStudents)
-          return apiResponse(res, 409, false,
-            `Section ${s.section_name} still has students`);
+        const students = await all(
+          `SELECT id FROM students WHERE section_id = ?`,
+          [s.id]
+        );
+        for (const student of students) {
+          await StudentModel.remove(student.id, true);
+        }
         await ClassModel.removeSection(s.id);
       }
     }
@@ -178,7 +183,17 @@ const deleteSection = async (req, res, next) => {
     const hasStudents = await ClassModel.sectionHasStudents(id);
     if (hasStudents && req.query.force !== 'true')
       return apiResponse(res, 409, false,
-        'Section has students. Reassign them first, or pass ?force=true to orphan them.');
+        'Section has students. Reassign them first, or pass ?force=true to delete them with the section.');
+
+    if (hasStudents && req.query.force === 'true') {
+      const students = await all(
+        `SELECT id FROM students WHERE section_id = ?`,
+        [id]
+      );
+      for (const student of students) {
+        await StudentModel.remove(student.id, true);
+      }
+    }
 
     await ClassModel.removeSection(id);
     logger.audit(`Section deleted: ${sec.section_name} (id=${id})`);

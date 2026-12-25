@@ -65,9 +65,7 @@ const createTeacher = async (req, res, next) => {
       : `EMP${String(user_id).padStart(5, '0')}`;
 
     if (await TeacherModel.employeeCodeTaken(code)) {
-      await UserModel.update(user_id, {});
-      // rollback user if code collides
-      // (no direct delete in UserModel; leave created user but report error)
+      await UserModel.remove(user_id);
       return apiResponse(res, 409, false, `Employee code ${code} already in use`);
     }
 

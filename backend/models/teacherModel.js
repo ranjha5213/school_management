@@ -5,7 +5,7 @@ const TeacherModel = {
   list: () =>
     all(
       `SELECT t.id, t.employee_code, t.department_id, t.qualification,
-              t.join_date, t.salary_cents, t.created_at,
+              t.join_date, t.salary_cents, t.permissions, t.created_at,
               u.id AS user_id, u.name, u.email, u.phone, u.avatar_url, u.status,
               d.department_name
        FROM teachers t
@@ -38,12 +38,15 @@ const TeacherModel = {
   // ─── Write ───
   // Inputs: salary is PKR (decimal), stored as salary_cents (integer)
   create: ({ user_id, employee_code, department_id = null,
-             qualification = null, join_date = null, salary = null }) => {
-    const salary_cents = salary == null ? 0 : Math.round(Number(salary) * 100);
+             qualification = null, join_date = null, salary = null,
+             salary_cents = null }) => {
+    const storedSalaryCents = salary_cents != null
+      ? Math.round(Number(salary_cents))
+      : (salary == null ? 0 : Math.round(Number(salary) * 100));
     return run(
       `INSERT INTO teachers (user_id, employee_code, department_id, qualification, join_date, salary_cents)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [user_id, employee_code, department_id, qualification, join_date, salary_cents]
+      [user_id, employee_code, department_id, qualification, join_date, storedSalaryCents]
     );
   },
 

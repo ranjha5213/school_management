@@ -65,7 +65,7 @@ function ClassesList({ nav }) {
 
   const handleDelete = async () => {
     try {
-      await classesApi.remove(confirm.id);
+      await classesApi.remove(confirm.id, true);
       toast.success('Class removed');
       setConfirm(null);
       load();
@@ -74,7 +74,7 @@ function ClassesList({ nav }) {
 
   const handleSave = async (payload) => {
     if (classModal.mode === 'create') {
-      const res = await classesApi.create(payload);
+      const res = await classesApi.createClass(payload);
       toast.success('Class created');
       setClassModal(null);
       if (res?.id) nav(`/classes/${res.id}`);

@@ -87,7 +87,7 @@ const validateVerifyRegisterOtp = [
 const validateStudent = [
   body('name').trim().notEmpty(),
   body('email').isEmail(),
-  body('password').isLength({ min: 8 }),
+  body('password').optional({ checkFalsy: true }).isLength({ min: 8 }),
   body('gender').optional().isIn(GENDERS),
   handleValidation,
 ];
