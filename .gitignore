@@ -1,5 +1,6 @@
 node_modules/
 dist/
+electron/dist-electron/
 *.db
 *.db-shm
 *.db-wal
