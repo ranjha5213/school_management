@@ -4,7 +4,8 @@ const fs = require('fs');
 
 const UPLOAD_ROOT = path.join(__dirname, '..', 'uploads');
 const AVATARS_DIR = path.join(UPLOAD_ROOT, 'avatars');
-const DOCUMENTS_DIR = path.join(UPLOAD_ROOT, 'documents');
+const getUploadDir = (subdir) => path.join(process.env.UPLOADS_DIR || UPLOAD_ROOT, subdir);
+const DOCUMENTS_DIR = getUploadDir('documents');
 
 // Ensure directories exist
 [UPLOAD_ROOT, AVATARS_DIR, DOCUMENTS_DIR].forEach((d) => {
@@ -13,7 +14,10 @@ const DOCUMENTS_DIR = path.join(UPLOAD_ROOT, 'documents');
 
 // 1. Multer instance for Documents (enables `upload.single('file')`)
 const docStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, DOCUMENTS_DIR),
+  destination: (_req, _file, cb) => {
+    const dir = getUploadDir('documents');
+    fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+  },
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase() || '.pdf';
     const uid = req.user?.id || 'anon';
@@ -32,6 +36,24 @@ const upload = multer({
   fileFilter: docFileFilter,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
 });
+
+const homeworkStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    const dir = getUploadDir('homework');
+    fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeExt = /^\.[a-z0-9]{1,8}$/.test(ext) ? ext : '';
+    cb(null, `homework-${req.user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${safeExt}`);
+  },
+});
+
+const homeworkUpload = multer({
+  storage: homeworkStorage,
+  fileFilter: docFileFilter,
+  limits: { fileSize: 20 * 1024 * 1024 },
+}).single('attachment');
 
 // 2. Avatar upload configuration (preserved for existing routes)
 const avatarStorage = multer.diskStorage({
@@ -59,6 +81,7 @@ const avatarUpload = multer({
 // Attach avatar properties to the multer instance export for full backward compatibility
 upload.avatarUpload = avatarUpload;
 upload.AVATARS_DIR = AVATARS_DIR;
+upload.homeworkUpload = homeworkUpload;
 
 module.exports = upload;
 

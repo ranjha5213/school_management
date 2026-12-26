@@ -1,6 +1,7 @@
 const express = require('express');
 const c = require('../controllers/homeworkController');
 const { authenticate, authorize } = require('../middleware/auth');
+const { homeworkUpload } = require('../middleware/upload');
 
 const router = express.Router();
 router.use(authenticate);
@@ -10,8 +11,8 @@ router.get('/', c.listHomework);
 router.get('/:id', c.getHomework);
 
 // Write (admin + teacher)
-router.post('/', authorize('admin', 'teacher'), c.createHomework);
-router.patch('/:id', authorize('admin', 'teacher'), c.updateHomework);
+router.post('/', authorize('admin', 'teacher'), homeworkUpload, c.createHomework);
+router.patch('/:id', authorize('admin', 'teacher'), homeworkUpload, c.updateHomework);
 router.delete('/:id', authorize('admin', 'teacher'), c.deleteHomework);
 
 // Submissions

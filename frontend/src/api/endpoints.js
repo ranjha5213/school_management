@@ -48,6 +48,10 @@ export const classesApi = {
   createSection: (classId, p) => unwrap(client.post(`/classes/${classId}/sections`, p)),
 };
 
+export const subjectsApi = {
+  list: () => unwrap(client.get('/subjects')),
+};
+
 export const studentsApi = {
   list: (params) => unwrap(client.get('/students', { params })),
   byClassSection: (classId, sectionId) =>

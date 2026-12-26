@@ -4,7 +4,7 @@ import { Save, BookOpen } from 'lucide-react';
 import Modal from './Modal';
 import Button from './Button';
 import Input from './Input';
-import { homeworkApi, classesApi } from '../api/endpoints';
+import { homeworkApi, classesApi, subjectsApi } from '../api/endpoints';
 
 export default function HomeworkModal({ mode = 'create', initial = null, onClose, onSaved }) {
   const [form, setForm] = useState({
@@ -17,6 +17,7 @@ export default function HomeworkModal({ mode = 'create', initial = null, onClose
   });
   const [classes, setClasses] = useState([]);
   const [subjects, setSubjects] = useState([]);
+  const [attachment, setAttachment] = useState(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -26,17 +27,21 @@ export default function HomeworkModal({ mode = 'create', initial = null, onClose
   // Load subjects when class changes
   useEffect(() => {
     if (!form.class_id) { setSubjects([]); return; }
-    // Subjects come via a lightweight call — reuse timetable or subjects endpoint.
-    // Fallback: hit /classes/:id and hope it returns subjects; else empty.
-    fetch(`/api/classes/${form.class_id}`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-    })
-      .then((r) => r.json())
-      .then((j) => setSubjects(j?.data?.subjects || []))
+    subjectsApi.list()
+      .then((rows) => setSubjects((rows || []).filter(
+        (subject) => !subject.class_id || Number(subject.class_id) === Number(form.class_id)
+      )))
       .catch(() => setSubjects([]));
   }, [form.class_id]);
 
-  const onChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm((current) => ({
+      ...current,
+      [name]: value,
+      ...(name === 'class_id' ? { subject_id: '' } : {}),
+    }));
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -47,14 +52,14 @@ export default function HomeworkModal({ mode = 'create', initial = null, onClose
 
     setSaving(true);
     try {
-      const payload = {
-        title: form.title.trim(),
-        class_id: Number(form.class_id),
-        subject_id: Number(form.subject_id),
-        due_date: form.due_date,
-        description: form.description || null,
-        attachment_url: form.attachment_url || null,
-      };
+      const payload = new FormData();
+      payload.append('title', form.title.trim());
+      payload.append('class_id', form.class_id);
+      payload.append('subject_id', form.subject_id);
+      payload.append('due_date', form.due_date);
+      if (form.description) payload.append('description', form.description);
+      if (form.attachment_url) payload.append('attachment_url', form.attachment_url);
+      if (attachment) payload.append('attachment', attachment);
 
       if (mode === 'create') {
         const res = await homeworkApi.create(payload);
@@ -115,8 +120,18 @@ export default function HomeworkModal({ mode = 'create', initial = null, onClose
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input label="Due date *" name="due_date" type="date" value={form.due_date} onChange={onChange} />
-          <Input label="Attachment URL" name="attachment_url" value={form.attachment_url} onChange={onChange}
-                 placeholder="https://…" />
+          <div>
+            <label className="label">Attachment</label>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png,.webp"
+              onChange={(e) => setAttachment(e.target.files?.[0] || null)}
+              className="input"
+            />
+            <p className="text-xs text-slate-500 mt-1">
+              {attachment?.name || (form.attachment_url ? 'Existing attachment will be kept unless replaced.' : 'PDF or image, up to 20MB.')}
+            </p>
+          </div>
         </div>
 
         <div>

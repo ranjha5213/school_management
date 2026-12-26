@@ -2,25 +2,19 @@ const Document = require('../models/documentModel');
 const path = require('path');
 const fs = require('fs');
 
-exports.listDocuments = (req, res) => {
+exports.listDocuments = async (req, res, next) => {
   const user = req.user;
-
-  // Students can only see their own documents
-  if (user.role === 'student') {
-    Document.findByUser(user.id, (err, rows) => {
-      if (err) return res.status(500).json({ success: false, message: 'Database error' });
-      res.json(rows || []);
-    });
-  } else {
-    // Admins, and authorized teachers/accountants see all
-    Document.findAll((err, rows) => {
-      if (err) return res.status(500).json({ success: false, message: 'Database error' });
-      res.json(rows || []);
-    });
+  try {
+    const rows = user.role === 'student'
+      ? await Document.findByUser(user.id)
+      : await Document.findAll();
+    res.json(rows || []);
+  } catch (err) {
+    next(err);
   }
 };
 
-exports.uploadDocument = (req, res) => {
+exports.uploadDocument = async (req, res, next) => {
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'No file uploaded.' });
   }
@@ -34,24 +28,25 @@ exports.uploadDocument = (req, res) => {
     uploaded_by: req.user.id
   };
 
-  Document.create(payload, (err, documentId) => {
-    if (err) {
-      return res.status(500).json({ success: false, message: 'Failed to save document record.' });
-    }
+  try {
+    const { lastID: documentId } = await Document.create(payload);
     res.status(201).json({ 
       success: true, 
       message: 'Document uploaded successfully.',
       documentId 
     });
-  });
+  } catch (err) {
+    fs.unlink(payload.file_path, () => {});
+    next(err);
+  }
 };
 
-exports.downloadDocument = (req, res) => {
+exports.downloadDocument = async (req, res, next) => {
   const docId = req.params.id;
   const user = req.user;
-
-  Document.findById(docId, (err, doc) => {
-    if (err || !doc) {
+  try {
+    const doc = await Document.findById(docId);
+    if (!doc) {
       return res.status(404).json({ success: false, message: 'Document not found.' });
     }
 
@@ -66,14 +61,16 @@ exports.downloadDocument = (req, res) => {
     }
 
     res.download(absolutePath, doc.file_name);
-  });
+  } catch (err) {
+    next(err);
+  }
 };
 
-exports.deleteDocument = (req, res) => {
+exports.deleteDocument = async (req, res, next) => {
   const docId = req.params.id;
-
-  Document.findById(docId, (err, doc) => {
-    if (err || !doc) {
+  try {
+    const doc = await Document.findById(docId);
+    if (!doc) {
       return res.status(404).json({ success: false, message: 'Document not found.' });
     }
 
@@ -87,12 +84,10 @@ exports.deleteDocument = (req, res) => {
       }
     }
 
-    Document.remove(docId, (err) => {
-      if (err) {
-        return res.status(500).json({ success: false, message: 'Failed to delete document record.' });
-      }
-      res.json({ success: true, message: 'Document deleted successfully.' });
-    });
-  });
+    await Document.remove(docId);
+    res.json({ success: true, message: 'Document deleted successfully.' });
+  } catch (err) {
+    next(err);
+  }
 };
 

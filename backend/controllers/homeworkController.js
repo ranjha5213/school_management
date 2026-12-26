@@ -5,6 +5,22 @@ const logger = require('../utils/logger');
 const realtime = require('../realtime/socket');
 const { all } = require('../config/database');
 const StudentModel    = require('../models/studentModel');
+const fs = require('fs');
+const path = require('path');
+
+const homeworkAttachmentUrl = (req) =>
+  req.file ? `/uploads/homework/${req.file.filename}` : req.body.attachment_url || null;
+
+const removeUploadedFile = (req) => {
+  if (req.file) fs.unlink(req.file.path, () => {});
+};
+
+const removeHomeworkAttachment = (url) => {
+  if (!url?.startsWith('/uploads/homework/')) return;
+  const root = path.resolve(process.env.UPLOADS_DIR || path.join(__dirname, '../uploads'));
+  const filePath = path.resolve(root, 'homework', path.basename(url));
+  if (filePath.startsWith(`${root}${path.sep}`)) fs.unlink(filePath, () => {});
+};
 
 // ─── List ───
 const listHomework = async (req, res, next) => {
@@ -54,14 +70,22 @@ const createHomework = async (req, res, next) => {
   try {
     const { title, class_id, subject_id, due_date } = req.body;
 
-    if (!title || !title.trim())
+    if (!title || !title.trim()) {
+      removeUploadedFile(req);
       return apiResponse(res, 400, false, 'title required');
-    if (!class_id)
+    }
+    if (!class_id) {
+      removeUploadedFile(req);
       return apiResponse(res, 400, false, 'class_id required');
-    if (!subject_id)
+    }
+    if (!subject_id) {
+      removeUploadedFile(req);
       return apiResponse(res, 400, false, 'subject_id required');
-    if (!due_date)
+    }
+    if (!due_date) {
+      removeUploadedFile(req);
       return apiResponse(res, 400, false, 'due_date required');
+    }
 
     // Derive teacher_id from logged-in user
     let teacher_id = null;
@@ -79,7 +103,7 @@ const createHomework = async (req, res, next) => {
       title: title.trim(),
       description: req.body.description || null,
       due_date,
-      attachment_url: req.body.attachment_url || null,
+      attachment_url: homeworkAttachmentUrl(req),
     });
 
     // ─── Notify all students in the class ───
@@ -105,7 +129,10 @@ const createHomework = async (req, res, next) => {
 
     logger.audit(`Homework created: "${title}" (id=${lastID}) by ${req.user.name}`);
     return apiResponse(res, 201, true, 'Homework created', { id: lastID });
-  } catch (e) { next(e); }
+  } catch (e) {
+    removeUploadedFile(req);
+    next(e);
+  }
 };
 
 // ─── Update ───
@@ -113,13 +140,18 @@ const updateHomework = async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const hw = await HomeworkModel.findById(id);
-    if (!hw) return apiResponse(res, 404, false, 'Homework not found');
+    if (!hw) {
+      removeUploadedFile(req);
+      return apiResponse(res, 404, false, 'Homework not found');
+    }
 
     // Teachers can only edit their own homework
     if (req.user.role === 'teacher') {
       const t = await TeacherModel.findByUserId(req.user.id);
-      if (!t || t.id !== hw.teacher_id)
+      if (!t || t.id !== hw.teacher_id) {
+        removeUploadedFile(req);
         return apiResponse(res, 403, false, 'You can only edit homework you posted');
+      }
     }
 
     const patch = {};
@@ -128,10 +160,20 @@ const updateHomework = async (req, res, next) => {
       if (k in req.body) patch[k] = req.body[k];
     }
 
+    if (req.file || 'attachment_url' in req.body) {
+      patch.attachment_url = homeworkAttachmentUrl(req);
+    }
+
     await HomeworkModel.update(id, patch, req.user.id);
+    if (req.file && hw.attachment_url !== patch.attachment_url) {
+      removeHomeworkAttachment(hw.attachment_url);
+    }
     logger.audit(`Homework updated: id=${id} by ${req.user.name}`);
     return apiResponse(res, 200, true, 'Homework updated');
-  } catch (e) { next(e); }
+  } catch (e) {
+    removeUploadedFile(req);
+    next(e);
+  }
 };
 
 // ─── Delete ───
